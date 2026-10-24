@@ -159,6 +159,7 @@ export function needsPerson(e: unknown, backend: string, agent: string): string 
     codex: "Open a terminal and run `codex login`",
     gemini: "Open a terminal, run `gemini`, and sign in",
     opencode: "Open a terminal and run `opencode auth login`",
+    pi: "Open a terminal, run `pi`, and sign in with /login (an account, or an API key such as OpenRouter's)",
   };
   switch (classify(e)) {
     case "install":

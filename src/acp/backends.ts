@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { McpServer } from "@agentclientprotocol/sdk";
 import { loadSettings } from "../settings.js";
 
 export interface BackendCommand {
@@ -16,14 +18,18 @@ export interface BackendCommand {
 const require = createRequire(import.meta.url);
 
 /** Built-in backends: any other ACP agent can be added under customBackends in settings.json. */
-export const BUILTIN_BACKENDS = ["claude", "codex", "gemini", "opencode"];
+export const BUILTIN_BACKENDS = ["claude", "codex", "gemini", "opencode", "pi"];
 
 /** What to install when a built-in backend's command isn't there. */
 const INSTALL: Record<string, string> = {
   codex: "npx (comes with Node.js), and sign in to Codex once with `npx @openai/codex login`",
   gemini: "Gemini CLI: npm install -g @google/gemini-cli, then run `gemini` once to sign in",
   opencode: "OpenCode: brew install sst/tap/opencode (or npm install -g opencode-ai), then `opencode auth login`",
+  pi: "pi: npm install -g @earendil-works/pi-coding-agent, then run `pi` once and sign in with /login",
 };
+
+/** The oldest pi with MCP servers of its own (0.99.2), which is how an agent's tools reach it. */
+const PI_MIN = [0, 99, 2];
 
 /** Whether a command can be run: an existing file for a path, or found on PATH for a bare name. */
 export function commandExists(cmd: string): boolean {
@@ -59,6 +65,9 @@ export async function backendCommand(name: string): Promise<BackendCommand> {
       return { command: "gemini", args: ["--acp"], fallbackArgs: [["--experimental-acp"]] };
     case "opencode":
       return { command: "opencode", args: ["acp"] };
+    case "pi":
+      // An ACP adapter that runs the pi on your PATH (see piHome for how the agent's tools reach it).
+      return { command: "npx", args: ["-y", "pi-acp"] };
     default:
       throw new Error(`Unknown backend "${name}". Use ${BUILTIN_BACKENDS.join(", ")}, or add it under customBackends in settings.json.`);
   }
@@ -70,14 +79,30 @@ export async function backendMissing(name: string): Promise<string | null> {
   if (custom) return custom.command.includes("/") || onPath(custom.command) ? null : `"${custom.command}" isn't installed or isn't on your PATH.`;
   if (name === "claude") return null;
   if (!BUILTIN_BACKENDS.includes(name)) return `Unknown backend "${name}".`;
+  if (name === "pi") return piMissing();
   return onPath(name === "codex" ? "npx" : name) ? null : `${name} isn't installed. Install ${INSTALL[name]}.`;
+}
+
+/** Why pi can't run here: not installed, or a version older than PI_MIN. */
+function piMissing(): string | null {
+  if (!onPath("npx") || !onPath("pi")) return `pi isn't installed. Install ${INSTALL.pi}.`;
+  let version = "";
+  try {
+    version = execFileSync("pi", ["--version"], { encoding: "utf8", timeout: 10_000 }).trim();
+  } catch {}
+  const v = /(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number);
+  if (!v) return null; // can't tell: let it start, and a failure says why
+  const older = v.findIndex((n, i) => n !== PI_MIN[i]);
+  if (older >= 0 && v[older] < PI_MIN[older]) return `pi ${v.join(".")} is too old: Overtime needs ${PI_MIN.join(".")} or later. Update it with npm install -g @earendil-works/pi-coding-agent.`;
+  return null;
 }
 
 /**
  * Keeping an agent apart from the person's own setup of a backend: their personal MCP servers,
  * instructions, skills and settings. Claude gets this through its session options (see AcpSession).
  * Codex reads everything from its home folder, so each agent gets its own (CODEX_HOME), sharing only
- * the person's sign-in. Gemini and OpenCode have no such switch: they also read the person's own setup.
+ * the person's sign-in. Pi too, a folder for each session (see piHome). Gemini and OpenCode have no such
+ * switch: they also read the person's own setup.
  *
  * And no memory system of the backend's own: an agent keeps what it learns in its folder (memory/),
  * the same on every backend. Claude's auto-memory is off here and in its session options; Codex's
@@ -104,6 +129,51 @@ export async function isolationEnv(backend: string, agentMeta: string): Promise<
   await shareSignIn(theirs, link);
   await codexMemoriesOff(join(own, "config.toml"));
   return { CODEX_HOME: own };
+}
+
+/**
+ * Pi's own folder for one session (PI_CODING_AGENT_DIR). pi-acp doesn't pass the session's MCP servers on to
+ * pi, so they go in this folder's mcp.json, their tools declared to the model like pi's own ("direct").
+ * One folder per session, since each session has its own address for Overtime's tools; removed by
+ * piHomeDone. Nothing of the person's own pi comes in (extensions, skills, prompts, MCP servers, and no
+ * project settings from the folder it works in) except their sign-in (auth.json), their own models
+ * (models.json) and their default model. Its sessions are kept for the agent (pi/sessions), so a session
+ * can be continued. Pi has no memory of its own: only extensions add one.
+ */
+export async function piHome(agentMeta: string, servers: McpServer[]): Promise<Record<string, string>> {
+  const dir = join(agentMeta, "pi", `session-${randomUUID().slice(0, 8)}`);
+  await mkdir(dir, { recursive: true });
+  const theirs = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+  await shareSignIn(join(theirs, "auth.json"), join(dir, "auth.json"));
+  if (existsSync(join(theirs, "models.json"))) await symlink(join(theirs, "models.json"), join(dir, "models.json")).catch(() => {});
+  let own: any = {};
+  try {
+    own = JSON.parse(await readFile(join(theirs, "settings.json"), "utf8"));
+  } catch {}
+  const settings = {
+    defaultProvider: own?.defaultProvider,
+    defaultModel: own?.defaultModel,
+    defaultThinkingLevel: own?.defaultThinkingLevel,
+    // No startup notes mixed into the reply, and no waiting on a trust question nobody can answer.
+    quietStartup: true,
+    defaultProjectTrust: "never",
+  };
+  await writeFile(join(dir, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
+  const mcpServers: Record<string, unknown> = {};
+  for (const s of servers) {
+    if ("type" in s && s.type === "http") mcpServers[s.name] = { url: s.url, headers: Object.fromEntries(s.headers.map((h) => [h.name, h.value])), exposure: "direct" };
+    else if (!("type" in s)) mcpServers[s.name] = { command: s.command, args: s.args, env: Object.fromEntries(s.env.map((e) => [e.name, e.value])), exposure: "direct" };
+  }
+  await writeFile(join(dir, "mcp.json"), JSON.stringify({ mcpServers }, null, 2) + "\n");
+  return { PI_CODING_AGENT_DIR: dir, PI_CODING_AGENT_SESSION_DIR: join(agentMeta, "pi", "sessions") };
+}
+
+/** A pi session's folder is done with: a sign-in pi refreshed goes back to the person's own, and the folder goes. */
+export async function piHomeDone(dir: string): Promise<void> {
+  const theirs = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "auth.json");
+  // No sign-in of theirs: nothing to give back (and no file of ours left in their pi folder).
+  if (existsSync(theirs)) await shareSignIn(theirs, join(dir, "auth.json")).catch(() => {});
+  await rm(dir, { recursive: true, force: true });
 }
 
 /**

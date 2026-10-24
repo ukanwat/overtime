@@ -2,9 +2,9 @@ import { join } from "node:path";
 import { listSkills, skillsBlock } from "../skills.js";
 import { AGENT_MARKER, recordLeftovers, sessionSpan } from "./leftovers.js";
 import { home as overtimeHome, paths } from "../paths.js";
-import { geminiMemoryOff, isolationEnv } from "../acp/backends.js";
+import { geminiMemoryOff, isolationEnv, piHome, piHomeDone } from "../acp/backends.js";
 import { appendJsonl, newId } from "../fsutil.js";
-import { AcpSession, type SessionUpdate, type PromptResult } from "../acp/session.js";
+import { AcpSession, toAcpMcp, type SessionUpdate, type PromptResult } from "../acp/session.js";
 import { effectiveSettings, loadAgent, restoreSettings, updateState, type Agent } from "../agent/agent.js";
 import type { McpServerConfig } from "../settings.js";
 import { INSTRUCTIONS_VERSION, workingInstructions } from "./instructions.js";
@@ -158,6 +158,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   let limitRejected: { resetsAt: Date | null } | null = null;
   let stopped: string | null = null;
   let session: AcpSession | null = null;
+  let piDir: string | null = null;
   let recorded = false;
   let modelIssue: string | undefined;
   let compacted = false;
@@ -189,16 +190,20 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     // Gemini's memory is off through project settings: only in the agent's own folder (and its helpers'),
     // never written into a workspace of the person's.
     if (eff.backend === "gemini" && (eff.workspace === agent.dir || eff.workspace.startsWith(agent.dir + "/"))) await geminiMemoryOff(eff.workspace).catch(() => {});
+    const mcpServers = [...(o.agentServers === false ? [] : eff.mcpServers), ...(o.extraMcp ?? [])];
+    // Pi gets its MCP servers (Overtime's tools among them) through its own settings, not over ACP.
+    const piEnv = eff.backend === "pi" ? await piHome(paths.meta(agent.name), toAcpMcp(mcpServers)) : {};
+    piDir = piEnv.PI_CODING_AGENT_DIR ?? null;
     session = await AcpSession.open({
       backend: eff.backend,
       cwd: eff.workspace,
       protect: base.protect,
       disallowedTools: o.disallowedTools,
       hide: base.hidden,
-      writeLayers: o.writable && sandboxAvailable().ok ? writeLayers([...o.writable, join(paths.meta(agent.name), "codex-home")], { overtimeHome: overtimeHome(), agentDir: agent.dir, workspace: eff.workspace }) : undefined,
+      writeLayers: o.writable && sandboxAvailable().ok ? writeLayers([...o.writable, join(paths.meta(agent.name), "codex-home"), join(paths.meta(agent.name), "pi")], { overtimeHome: overtimeHome(), agentDir: agent.dir, workspace: eff.workspace }) : undefined,
       // Marks the backend and everything it starts as this agent's (see runtime/leftovers.ts).
-      env: { [AGENT_MARKER]: agent.name, ...(await isolationEnv(eff.backend, paths.meta(agent.name))) },
-      mcpServers: [...(o.agentServers === false ? [] : eff.mcpServers), ...(o.extraMcp ?? [])],
+      env: { [AGENT_MARKER]: agent.name, ...(await isolationEnv(eff.backend, paths.meta(agent.name))), ...piEnv },
+      mcpServers,
       onUpdate: (u) => {
         if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") {
           // Text from separate messages (with tool calls between) becomes separate paragraphs, not one run-on line.
@@ -351,6 +356,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     }
     // A sign-in the backend refreshed during the session goes back to the person's own.
     await isolationEnv(eff.backend, paths.meta(agent.name)).catch(() => {});
+    if (piDir) await piHomeDone(piDir).catch(() => {});
     endSpan();
     act.count--;
     if (act.count === 0) {

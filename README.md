@@ -25,7 +25,7 @@
 Overtime runs agents that keep working without you. Brief one once, in plain words: it plans, does
 the work, keeps its own notes, wakes itself when something happens, splits big jobs across helpers,
 and messages you only when something is yours to decide. It has no model of its own: it drives the
-coding agents you already use (Claude, Codex, Gemini CLI, OpenCode, anything that speaks
+coding agents you already use (Claude, Codex, Gemini CLI, OpenCode, Pi, anything that speaks
 [ACP](https://agentclientprotocol.com)).
 
 ## Quick start

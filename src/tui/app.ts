@@ -105,6 +105,8 @@ interface PickItem {
   current?: boolean;
   info?: boolean;
   run?: () => void | Promise<void>;
+  /** A row you type into (on it, keys go to the field); Enter gives what was typed. */
+  typed?: (text: string) => void | Promise<void>;
 }
 
 type Field = "backend" | "model" | "budget" | "tokens" | "workspace" | "protect";
@@ -1878,7 +1880,7 @@ export class App implements Component {
         status = cleanDeep(await this.c.call<string[]>("backends")).map((name) => ({ name, missing: null }));
       } catch {}
     }
-    if (!status.length) status = ["claude", "codex", "gemini", "opencode"].map((name) => ({ name, missing: null }));
+    if (!status.length) status = ["claude", "codex", "gemini", "opencode", "pi"].map((name) => ({ name, missing: null }));
     if (!status.some((b) => b.name === a.backend)) status.unshift({ name: a.backend, missing: null });
     const backends = status.map((b) => b.name);
     const items: PickItem[] = status.map((b) => ({
@@ -1929,6 +1931,10 @@ export class App implements Component {
       items.push({ label, note: cur ? "current" : label.toLowerCase() !== m.id.toLowerCase() && !isDefault ? m.id : undefined, current: cur, run: apply(isDefault ? null : m.id) });
     }
     if (!models.length) items.push({ label: `${backend} didn't list its models, so it uses its own default.`, info: true });
+    // Last, any model by its id: one the list doesn't show, or quicker than a long list. The backend checks the name.
+    const listed = !a.model || a.model === "default" || models.some((m) => m.id === a.model);
+    setText(this.fieldInput, same && !listed ? a.model! : "");
+    items.push({ label: "Other model", note: "type its id, like openrouter/qwen/qwen3-coder", current: same && !listed, typed: (id) => apply(id)() });
     const cur = items.findIndex((i) => i.current);
     this.overlay = { kind: "pick", title, items, idx: cur >= 0 ? cur : 0, back };
     this.tui.requestRender();
@@ -1990,8 +1996,17 @@ export class App implements Component {
     if (o.kind === "pick") {
       if (matchesKey(data, Key.up)) return this.movePick(-1);
       if (matchesKey(data, Key.down)) return this.movePick(1);
+      const it = o.items[o.idx];
+      if (it?.typed) {
+        const text = this.fieldInput.getValue().trim();
+        if (!matchesKey(data, Key.enter)) this.fieldInput.handleInput(data);
+        else if (text) {
+          this.overlay = null;
+          await it.typed(text);
+        }
+        return this.tui.requestRender();
+      }
       if (matchesKey(data, Key.enter)) {
-        const it = o.items[o.idx];
         if (it?.run) {
           this.overlay = null;
           await it.run();
@@ -2811,10 +2826,20 @@ export class App implements Component {
       hits.push({
         line: body.length,
         act: async () => {
+          // A row you type into is chosen by going to it; Enter then gives what's typed.
+          if (it.typed) return void ((o.idx = i), this.tui.requestRender());
           this.overlay = null;
           await it.run?.();
         },
       });
+      if (it.typed && on) {
+        this.fieldInput.focused = true;
+        const lw = Math.min(16, visibleWidth(it.label) + 2);
+        const fw = Math.max(8, Math.min(48, iw - 2 - lw));
+        const field = this.fieldInput.render(fw - 2)[0] ?? "";
+        body.push(accent("› ") + bold(fit(it.label, lw)) + (hasTints() ? element(" " + field, fw) : accent("[") + fit(field, fw - 2) + accent("]")));
+        return;
+      }
       const right = it.current ? accent("✓ current") : muted(it.note ?? "");
       const line = (on ? accent("› ") : "  ") + spread(on ? bold(it.label) : it.label, right, iw - 2);
       body.push(on && hasTints() ? selected(line, iw) : line);

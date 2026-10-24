@@ -554,6 +554,41 @@ describe("terminal app, with a scripted daemon", () => {
     expect(await t.screen()).toContain("codex · opus");
   });
 
+  it("takes a model typed by its id, one the backend's list doesn't show", async () => {
+    const { t, c, seen } = await open();
+    t.press(KEY.ctrlT);
+    await seen("repo-keeper runs on");
+    t.press(KEY.enter);
+    await seen("claude models for repo-keeper");
+    await seen("Other model");
+    for (let i = 0; i < 3; i++) t.press(KEY.down);
+    await seen("› Other model");
+    t.type("openrouter/qwen/qwen3-coder");
+    await seen("openrouter/qwen/qwen3-coder");
+    expect(c.calls.some((x) => x.method === "set")).toBe(false); // typing isn't choosing
+    t.press(KEY.enter);
+    await seen("repo-keeper will use claude · openrouter/qwen/qwen3-coder");
+    expect(c.calls.find((x) => x.method === "set")?.params).toEqual({ name: "repo-keeper", backend: "claude", model: "openrouter/qwen/qwen3-coder" });
+  });
+
+  it("shows a typed model that's in use on the Other model row, ready to change", async () => {
+    const c = new FakeClient();
+    c.data.agents[0].model = "openrouter/qwen/qwen3-coder";
+    c.data.settings["repo-keeper"].model = "openrouter/qwen/qwen3-coder";
+    const { t, seen } = await open(120, 36, c);
+    t.press(KEY.ctrlT);
+    await seen("repo-keeper runs on");
+    t.press(KEY.enter);
+    await seen("› Other model");
+    expect(await t.screen()).toContain("openrouter/qwen/qwen3-coder");
+    // Enter with nothing typed doesn't choose.
+    for (let i = 0; i < 40; i++) t.press(KEY.bs);
+    t.press(KEY.enter);
+    await sleep(100);
+    expect(c.calls.some((x) => x.method === "set")).toBe(false);
+    expect(await t.screen()).toContain("› Other model");
+  });
+
   it("won't make a new agent on a backend that isn't installed, and Esc goes back to its name", async () => {
     const c: any = new FakeClient();
     const call = c.call.bind(c);

@@ -92,7 +92,8 @@ A server they disconnect stays off for you (it's in `disableMcp` in your setting
 it under another name. Any change takes effect from your next turn, in the same session. On Claude and
 Codex, agents don't get the person's own CLI settings, instructions or MCP servers: only these (Codex
 agents get their own Codex home, sharing only the sign-in). Gemini and OpenCode have no way to switch
-that off, so agents on those also see whatever the person set up in those CLIs themselves. Overtime's own
+that off, so agents on those also see whatever the person set up in those CLIs themselves. Pi agents get
+only these too, plus any skills the person keeps in `~/.agents/skills`. Overtime's own
 tools come from a server named `overtime`.
 
 Servers added by URL are reached through Overtime's own connection, whichever CLI you run on (it handles
@@ -106,9 +107,16 @@ person put in a server's `headers` is used as is instead.
 ## Backends
 
 Built in: `claude` (bundled; uses the person's Claude Code login), `codex` (its ACP adapter via npx;
-uses the Codex login), `gemini` and `opencode` (need their CLI installed and signed in). Any other
+uses the Codex login), `gemini` and `opencode` (need their CLI installed and signed in), and `pi`
+(through `npx -y pi-acp`; needs pi 0.99.2 or later on the PATH, signed in with `pi` then `/login`; your
+tools reach it through a pi folder of each session's own, which links the person's `auth.json` and
+`models.json` and keeps only their default model from their pi settings). Overtime never handles API keys:
+a backend that isn't signed in is something the person fixes in that CLI. Any other
 coding CLI that speaks ACP: add it to `customBackends`, e.g. `"goose": { "command": "goose", "args": ["acp"] }`,
 then `overtime set <name> backend=goose`. Cost is read when the backend reports it; otherwise tokens.
+A model is set by its id (`overtime set <name> model=openrouter/qwen/qwen3-coder`, or "Other model" in the
+app's model list); it must be one the backend offers (`overtime models <backend>`). For a model pi doesn't
+list, the person adds it to pi's own `models.json`.
 
 ## Your tools
 

@@ -141,14 +141,25 @@ Everything else is plain files the agent reads and writes with the tools its bac
 ## Backends, models and MCP
 
 New agents use your default backend and model. Change them per agent in the app (→ or Tab opens its settings,
-where you pick a backend and then one of its models) or with `overtime set <name> backend=codex model=…`. The model list
+where you pick a backend and then one of its models, or type one by its id under "Other model") or with
+`overtime set <name> backend=codex model=…`. The model list
 comes from each backend through ACP, so new models appear without an Overtime update. If a backend
 won't use the model you chose, the agent runs on its default and Overtime tells you; a model name
 the backend doesn't offer is refused when you set it. Built in: `claude` (bundled, uses your Claude
 Code login), `codex` (through its ACP adapter, uses your Codex login), `gemini` and `opencode` (each
-needs its CLI installed and signed in). Any other coding CLI that speaks ACP works too: add its
+needs its CLI installed and signed in), and `pi` (below). Any other coding CLI that speaks ACP works too: add its
 command under `customBackends` in `~/overtime/settings.json`, for example
 `"goose": { "command": "goose", "args": ["acp"] }`.
+
+`pi` runs the pi on your PATH through its ACP adapter (`npx -y pi-acp`), and needs
+pi 0.99.2 or later, the first with MCP servers of its own; an older pi shows as not installed, with how to
+update it. Overtime never handles keys: sign in to pi yourself (run `pi`, then `/login`, with an account or
+an API key such as OpenRouter's), and its providers, including your own in `~/.pi/agent/models.json`,
+are what the agent's model list offers (e.g. `openrouter/qwen/qwen3-coder`). Each pi session gets its own
+pi folder, which is how Overtime's tools and your MCP servers reach it: it links your `auth.json` and
+`models.json` (never copies them) and takes only your default model from your pi settings, so your pi
+extensions, packages and project settings don't load into agents. Sessions are kept in the agent's
+own folder.
 
 Overtime adapts to each backend rather than assuming Claude: it picks the backend's mode that asks
 before risky actions (so Overtime's check sees them), gives Overtime's tools through a local bridge

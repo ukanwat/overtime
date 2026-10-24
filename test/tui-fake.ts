@@ -143,7 +143,7 @@ export class FakeClient {
         d.mcp = d.mcp.filter((m: any) => m.name !== params.serverName);
         return { ok: true };
       case "backendStatus":
-        return [{ name: "claude", missing: null }, { name: "codex", missing: null }, { name: "gemini", missing: "gemini isn't installed. Install Gemini CLI: npm install -g @google/gemini-cli" }, { name: "opencode", missing: null }];
+        return [{ name: "claude", missing: null }, { name: "codex", missing: null }, { name: "gemini", missing: "gemini isn't installed. Install Gemini CLI: npm install -g @google/gemini-cli" }, { name: "opencode", missing: null }, { name: "pi", missing: null }];
       case "backends":
         return ["claude", "codex", "gemini"];
       case "models":

@@ -2166,7 +2166,10 @@ export class Runtime extends EventEmitter implements ToolHost {
       } catch {} // can't ask the backend right now: accept, and the next turn reports a bad name
       const want = name.trim().toLowerCase();
       if (offered?.length && !offered.some((m) => m.id.toLowerCase() === want || m.name.toLowerCase() === want)) {
-        throw new Error(`${backend} doesn't offer a model called "${name}". It offers: ${offered.map((m) => m.id).join(", ")}.`);
+        // A long list (pi and OpenCode list every model they can reach) is cut short, with where to see it all.
+        const ids = offered.map((m) => m.id);
+        const some = ids.length > 20 ? `${ids.slice(0, 20).join(", ")} and ${ids.length - 20} more (all of them: overtime models ${backend})` : ids.join(", ");
+        throw new Error(`${backend} doesn't offer a model called "${name}". It offers: ${some}.`);
       }
       const hit = offered?.find((m) => m.id.toLowerCase() === want || m.name.toLowerCase() === want);
       if (hit) patch[key] = hit.id;
