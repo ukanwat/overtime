@@ -38,7 +38,8 @@ describe("Claude compaction policy", () => {
 // Run: OVERTIME_TEST_CLAUDE_NATIVE=1 npx vitest run test/claude-compaction.test.ts
 it.skipIf(process.env.OVERTIME_TEST_CLAUDE_NATIVE !== "1")("native compaction survives ACP close/load in the same session", async () => {
   const root = await mkdtemp(join(tmpdir(), "overtime-native-compact-"));
-  const requests: { summary: boolean; filler: boolean; chars: number; token: boolean }[] = [];
+  const requests: { filler: boolean; chars: number; token: boolean }[] = [];
+  let reportedLargeInput = false;
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -46,11 +47,14 @@ it.skipIf(process.env.OVERTIME_TEST_CLAUDE_NATIVE !== "1")("native compaction su
     if (req.url?.includes("count_tokens")) { res.end('{"input_tokens":1000}'); return; }
     if (!req.url?.startsWith("/v1/messages")) { res.end("{}"); return; }
     const body = JSON.parse(raw);
-    const summary = raw.includes("Your task is to create a detailed summary") || raw.includes("summarize the conversation");
     const filler = raw.includes("THROWAWAY-FILLER alpha beta");
-    requests.push({ summary, filler, chars: raw.length, token: raw.includes("QUARTZ-471") });
-    const text = summary ? "Current task: retain QUARTZ-471 and continue. The repeated filler is irrelevant." : "QUARTZ-471";
-    const usage = { input_tokens: filler && !summary ? 190000 : 1000, output_tokens: 30,
+    requests.push({ filler, chars: raw.length, token: raw.includes("QUARTZ-471") });
+    // A scripted usage spike triggers the real native policy; every response can
+    // serve as a deterministic summary without matching Claude's internal prose.
+    const largeInput = filler && !reportedLargeInput;
+    if (largeInput) reportedLargeInput = true;
+    const text = "Current task: retain QUARTZ-471 and continue. The repeated filler is irrelevant.";
+    const usage = { input_tokens: largeInput ? 190000 : 1000, output_tokens: 30,
       cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
     const message = { id: `msg_${requests.length}`, type: "message", role: "assistant", model: body.model,
       content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage };
@@ -90,20 +94,17 @@ it.skipIf(process.env.OVERTIME_TEST_CLAUDE_NATIVE !== "1")("native compaction su
     session = await open();
     expect(await session.loadSession(id)).toBe(true);
     await session.prompt("Continue the current task; give its token.");
-    const summaries = requests.filter((r) => r.summary);
-    expect(summaries).toHaveLength(1);
     expect(updates.filter(isCompaction)).toHaveLength(1);
-    expect(summaries[0].filler).toBe(true); // Native summary sees the history it replaces.
-    expect(requests.at(-1)).toMatchObject({ summary: false, filler: false, token: true });
-    expect(requests.at(-1)!.chars).toBeLessThan(summaries[0].chars / 2);
+    const largeRequest = Math.max(...requests.filter((r) => r.filler).map((r) => r.chars));
+    expect(requests.at(-1)).toMatchObject({ filler: false, token: true });
+    expect(requests.at(-1)!.chars).toBeLessThan(largeRequest / 2);
     await session.close();
     session = await open();
     expect(await session.loadSession(id)).toBe(true);
     await session.prompt("Continue after another restart; give the current task token.");
-    expect(requests.filter((r) => r.summary)).toHaveLength(1);
     expect(updates.filter(isCompaction)).toHaveLength(1);
-    expect(requests.at(-1)).toMatchObject({ summary: false, filler: false, token: true });
-    expect(requests.at(-1)!.chars).toBeLessThan(summaries[0].chars / 2);
+    expect(requests.at(-1)).toMatchObject({ filler: false, token: true });
+    expect(requests.at(-1)!.chars).toBeLessThan(largeRequest / 2);
   } finally {
     await session?.close();
     server.closeAllConnections();
