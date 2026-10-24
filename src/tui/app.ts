@@ -80,8 +80,10 @@ const spinner = () => SPINNER[Math.floor(Date.now() / 100) % SPINNER.length];
 /** Below this width the agent list is hidden; ↑↓ still switch agents. */
 const NARROW = 80;
 const PAGE = 10;
-/** Rows above the panes: one empty row, so the first line isn't pressed against the top edge (the divider runs through it). */
-const TOP = 1;
+/** Rows above the panes: one empty row, so the first line isn't pressed against the top edge (the divider runs through it). None on a SHORT screen. */
+let TOP = 1;
+/** Below this many rows (a phone with its keyboard up) every row counts: no empty top row, no key hints at the bottom, a one-line header. */
+const SHORT = 20;
 /** A quiet gap (minutes) after which the agent's name is shown again above its next message. */
 const REGROUP_MIN = 10;
 
@@ -2060,6 +2062,10 @@ export class App implements Component {
     this.textCols.clear();
     this.motion = Infinity;
     const rows = Math.max(8, this.term.rows);
+    const short = rows < SHORT;
+    TOP = short ? 0 : 1;
+    // A short screen drops the footer's key hints, but not a message or a problem, nor the keys of an open window.
+    const foot = !short || !this.connected || !!this.agents[0]?.offlineSince || !!this.flash || !!this.overlay ? 1 : 0;
     const narrow = width < NARROW;
     // The agent list grows a little on wide terminals, so their status lines have room to be read.
     const leftW = narrow ? 0 : Math.min(width >= 150 ? 42 : 34, Math.max(26, Math.floor(width * 0.26)));
@@ -2070,19 +2076,19 @@ export class App implements Component {
     const chipsH = this.pending.length && !this.onNewRow ? 1 : 0;
     const composer = this.renderComposer(rightW, rows >= 16);
     const composerH = composer.length;
-    const bodyH = Math.max(1, rows - TOP - chipsH - composerH - 1);
+    const bodyH = Math.max(1, rows - TOP - chipsH - composerH - foot);
     this.leftW = leftW;
     this.paneRows = TOP + bodyH;
-    this.listRows = rows - 1;
+    this.listRows = rows - foot;
     this.width = width;
     if (!narrow) this.listOpen = false;
     if (this.listOpen) {
       // Nothing of the message box is on screen: a click there isn't one in the box.
       this.box.top = this.box.bottom = -1;
-      const list = this.renderAgents(width, rows - TOP - 1);
+      const list = this.renderAgents(width, rows - TOP - foot);
       const out: string[] = Array(TOP).fill("");
-      for (let i = 0; i < rows - TOP - 1; i++) out.push(fit(list[i] ?? "", width));
-      out.push(fit(this.renderFooter(width), width));
+      for (let i = 0; i < rows - TOP - foot; i++) out.push(fit(list[i] ?? "", width));
+      if (foot) out.push(fit(this.renderFooter(width), width));
       return out;
     }
 
@@ -2112,7 +2118,7 @@ export class App implements Component {
       this.hits.push({ row: this.menuTop() + i - shown.start, x0: b.textX, x1: b.textX + b.textW, act: pick });
     }
     composer.forEach((l, i) => out.push(lp(bodyH + chipsH + i) + fit(l, rightW)));
-    out.push(fit(this.renderFooter(width), width));
+    if (foot) out.push(fit(this.renderFooter(width), width));
     return out;
   }
 
@@ -2273,7 +2279,8 @@ export class App implements Component {
     const usage = visibleWidth(budget + meta) <= w - 3 ? budget + meta : money(a, true, Math.max(0, w - 3));
     // A few columns of activity is just "…"; the budget keeps the row instead.
     const room = w - visibleWidth(usage) - 4;
-    lines.push(spread(room >= 12 ? `  ${doing}` : "", muted(usage) + " ", w));
+    // On a short screen the budget and status line give their row to the conversation (Settings has them).
+    if (this.term.rows >= SHORT) lines.push(spread(room >= 12 ? `  ${doing}` : "", muted(usage) + " ", w));
     if (a.trouble?.signIn && a.status !== "working") lines.push(fit(`  ${red("Not signed in:")} ${muted(`sign in to ${a.trouble.backend} in a terminal; ${a.name} carries on by itself once you have.`)}`, w));
     else if (a.lastError && a.status !== "working") lines.push(fit(`  ${red("Last turn failed:")} ${muted(a.lastError)}`, w));
     lines.push(faint("─".repeat(w)));

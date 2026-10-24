@@ -1557,6 +1557,25 @@ describe("terminal app, with a scripted daemon", () => {
     await until(async () => (await t.screen()).includes("New agent"));
   });
 
+  it("gives every row to the conversation on a short terminal (a phone with its keyboard up)", async () => {
+    const tall = await open(50, 30);
+    await tall.seen("1/5 · ← all");
+    const tallLines = (await tall.t.screen()).split("\n");
+    expect(tallLines[0].trim()).toBe("");
+    const { t, seen } = await open(50, 14);
+    await seen("1/5 · ← all");
+    const lines = (await t.screen()).split("\n");
+    // No empty row on top, no budget line and no key hints under the message box: the question's options fit.
+    expect(tallLines.join("\n")).toContain("$1.20/$10");
+    expect(tallLines.at(-1)).toContain("enter answer");
+    expect(lines[0]).toContain("1/5 · ← all");
+    const screen = lines.join("\n");
+    expect(screen).not.toContain("$1.20/$10");
+    expect(screen).not.toContain("enter answer");
+    expect(screen).toContain("3  Close it");
+    expect(screen).toContain("Your answer to");
+  });
+
   it("uses one accent, yellow only for what needs you, red only for failures, on a dark theme", async () => {
     style.applyTerminalColors({ background: { r: 12, g: 12, b: 12 }, foreground: { r: 224, g: 224, b: 224 } }, true);
     const { t, seen } = await open(120, 70);
