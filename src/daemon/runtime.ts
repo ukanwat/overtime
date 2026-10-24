@@ -802,6 +802,10 @@ export class Runtime extends EventEmitter implements ToolHost {
       const watching = (await store.monitors()).some((m) => m.status !== "removed") || sched.loops.length > 0;
       if (!ctx.wakeChosen && hasIdentity(agent) && !watching) {
         await store.setWake(clampWake(new Date(Date.now() + DEFAULT_WAKE_MS)), "default wake-up: you didn't choose one last turn (use wake)");
+      } else if (!ctx.wakeChosen && sched.wakeAt && new Date(sched.wakeAt).getTime() <= Date.now()) {
+        // The wake-up that brought it here (a retry after a sign-in, say) is spent: left set, it would fire
+        // again at every tick while only a watch was chosen.
+        await store.setWake(null, null);
       }
       return true;
     } catch (e: any) {

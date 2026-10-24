@@ -126,6 +126,21 @@ describe("a backend that isn't signed in", () => {
     await until(async () => (await loadAgent("restarted")).state.signedOut == null && (await rt.store("restarted").inbox()).length === 0, 60_000, "retried at once");
   });
 
+  it("once signed in, its retry wakes it once, not at every tick, when it chose only a watch", async () => {
+    await employ("retried");
+    // A repeating wake is a watch: no default wake-up is set after its turn.
+    await rt.store("retried").addLoop(24 * 3600_000, "daily");
+    await updateState("retried", { signedOut: { backend: "fake", since: new Date().toISOString(), tries: 5 }, lastError: "fake: Authentication required" });
+    const before = (await loadAgent("retried")).state.turnsSinceReflect ?? 0;
+    // NOSLEEP: the fake agent chooses no wake-up of its own this turn.
+    await rt.store("retried").setWake(new Date(), "retry: fake wasn't signed in NOSLEEP");
+    await until(async () => (await loadAgent("retried")).state.signedOut == null && (await loadAgent("retried")).state.status === "asleep", 60_000, "retried");
+    await until(async () => (await rt.store("retried").schedule()).wakeAt == null, 10_000, "spent wake-up cleared");
+    // A few ticks later: still the one turn.
+    await new Promise((r) => setTimeout(r, 12_000));
+    expect((await loadAgent("retried")).state.turnsSinceReflect).toBe(before + 1);
+  }, 120_000);
+
   it("a helper waits for sign-in and carries on, instead of failing", async () => {
     await employ("helpee");
     const mark = join(home, "helper-signed-out");
