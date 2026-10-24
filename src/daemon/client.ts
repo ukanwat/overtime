@@ -157,6 +157,11 @@ export async function stuckOnSignIn(): Promise<boolean> {
   return true;
 }
 
+/** In an SSH session, where macOS keeps the login keychain (the backends' saved sign-ins) out of reach. */
+export function overSsh(): boolean {
+  return process.platform === "darwin" && !!(process.env.SSH_CONNECTION || process.env.SSH_TTY);
+}
+
 /** Whether a process is still running. */
 function alive(pid: number): boolean {
   try {
@@ -187,6 +192,9 @@ export function compareBuilds(a: string, b: string): number {
 export async function ensureDaemon(): Promise<DaemonClient> {
   try {
     const c = await DaemonClient.connect();
+    // Opened over SSH (a phone): one started here couldn't read the keychain, so its agents' backends
+    // wouldn't be signed in. The running one is kept; it's updated when the app is opened on the computer.
+    if (overSsh()) return c;
     const b = await sameBuild(c);
     if (b.keep && !(await stuckOnSignIn())) return c;
     // An older daemon from before an update, or one stuck on sign-in: replace it. Agents carry on where they were. It stops

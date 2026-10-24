@@ -111,3 +111,28 @@ describe("the daemon lock", () => {
     expect(readdirSync(dir)).toEqual(["6"]);
   });
 });
+
+describe("opening the app over SSH on a Mac (a phone)", () => {
+  it.runIf(process.platform === "darwin")("keeps the running daemon, which can read the keychain, instead of replacing it with one that can't", async () => {
+    fakeHome();
+    const { createAgent, updateState } = await import("../src/agent/agent.js");
+    await createAgent("waiting");
+    const first = await ensureDaemon();
+    const pid = (await first.call<{ pid: number }>("ping")).pid;
+    first.close();
+    // Its backend says it isn't signed in: opened on the computer, the app would start a fresh daemon.
+    await updateState("waiting", { signedOut: { backend: "fake", since: new Date().toISOString(), tries: 3 } });
+    process.env.SSH_CONNECTION = "192.0.2.10 52000 192.0.2.20 22";
+    try {
+      const c = await ensureDaemon();
+      expect((await c.call<{ pid: number }>("ping")).pid).toBe(pid);
+      c.close();
+    } finally {
+      delete process.env.SSH_CONNECTION;
+    }
+    const c = await ensureDaemon();
+    expect((await c.call<{ pid: number }>("ping")).pid).not.toBe(pid);
+    await c.call("shutdown", {}, 5_000).catch(() => {});
+    c.close();
+  }, 120_000);
+});
