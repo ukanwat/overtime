@@ -1045,7 +1045,7 @@ export class Runtime extends EventEmitter implements ToolHost {
     // Keep the notice available if the person later switches the token cap off.
     if (eff.dailyTokenBudget != null || a.state.noCostNoticeFor === backend) return;
     await updateState(agentName, { noCostNoticeFor: backend });
-    const cap = `Nothing limits its spending yet: set a token budget in its settings in the app (→), or with \`overtime set ${agentName} tokens=20m\`.`;
+    const cap = `Nothing limits its spending yet: set a token budget in its settings in the app (→), or with \`overtime set ${agentName} tokens=100m\`.`;
     await this.store(agentName).addMessage({ from: "overtime", kind: "alert", title: `${backend} doesn't report cost`, text: `${agentName} runs on ${backend}, which doesn't say what its turns cost, so its $${eff.dailyBudgetUsd} daily budget can't be kept. ${cap}`, urgent: true, baseDir: a.dir });
     this.notify(`${agentName}'s spending isn't capped`, `${backend} doesn't report cost. Set a token budget in its settings.`);
     this.changed(agentName, "messages");

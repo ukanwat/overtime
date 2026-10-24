@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backend: "claude",
   model: null,
   dailyBudgetUsd: 100,
-  dailyTokenBudget: 20_000_000,
+  dailyTokenBudget: 100_000_000,
   turnTimeoutMinutes: 180,
   mcpServers: [],
   protect: [],
@@ -52,11 +52,19 @@ export const DEFAULT_SETTINGS: Settings = {
   customBackends: {},
 };
 
+/**
+ * Settings files written before token caps had a default (version 1) saved every default, so their
+ * `dailyTokenBudget: null` means "unset", not "off": they get the default cap. Once saved as version 2,
+ * null is an explicit off and is kept.
+ */
+const SETTINGS_VERSION = 2;
+
 export async function loadSettings(): Promise<Settings> {
-  const s = await readJson<Partial<Settings>>(paths.settings(), {});
+  const { settingsVersion, ...s } = await readJson<Partial<Settings> & { settingsVersion?: number }>(paths.settings(), {});
+  if ((settingsVersion ?? 1) < 2 && s.dailyTokenBudget === null) delete s.dailyTokenBudget;
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
 export async function saveSettings(s: Settings): Promise<void> {
-  await writeJson(paths.settings(), s);
+  await writeJson(paths.settings(), { ...s, settingsVersion: SETTINGS_VERSION });
 }

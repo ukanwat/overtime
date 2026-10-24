@@ -6,7 +6,7 @@ import { selectedDailyLimit } from "../src/runtime/budgets.js";
 import { money } from "../src/tui/style.js";
 const home = fakeHome();
 const baseline = readFileSync(join(home, "settings.json"), "utf8");
-const { loadSettings } = await import("../src/settings.js");
+const { loadSettings, saveSettings } = await import("../src/settings.js");
 const { Runtime } = await import("../src/daemon/runtime.js");
 const { effectiveSettings, loadAgent, setSettings } = await import("../src/agent/agent.js");
 const { recordTurnUsage, usageToday } = await import("../src/runtime/usage.js");
@@ -15,12 +15,18 @@ beforeEach(() => writeFileSync(join(home, "settings.json"), baseline));
 const usage = { usd: 10, costReported: true, tokens: 4e6, budgetUsd: 100, budgetTokens: 20e6 };
 const display = (extra = {}) => ({ spentUsd: usage.usd, costReported: true, tokensToday: usage.tokens, budgetUsd: 100, budgetTokens: 20e6, ...extra });
 
-it("defaults missing settings to20m without migrating explicit global/agent off or custom caps", async () => {
-  expect((await loadSettings()).dailyTokenBudget).toBe(20e6);
+it("defaults missing settings to 100m without migrating explicit global/agent off or custom caps", async () => {
+  expect((await loadSettings()).dailyTokenBudget).toBe(100e6);
   const rt = new Runtime(() => {}); await rt.create("default-cap");
-  expect((await effectiveSettings(await loadAgent("default-cap"))).dailyTokenBudget).toBe(20e6);
+  expect((await effectiveSettings(await loadAgent("default-cap"))).dailyTokenBudget).toBe(100e6);
+  // An older settings.json saved every default, null included: that null was never a choice.
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ ...JSON.parse(baseline), dailyTokenBudget: null }));
+  expect((await loadSettings()).dailyTokenBudget).toBe(100e6);
+  expect((await effectiveSettings(await loadAgent("default-cap"))).dailyTokenBudget).toBe(100e6);
+  await saveSettings({ ...(await loadSettings()), dailyTokenBudget: null });
+  expect((await loadSettings()).dailyTokenBudget).toBe(null);
   for (const cap of [null, 7e6]) {
-    writeFileSync(join(home, "settings.json"), JSON.stringify({ ...JSON.parse(baseline), dailyTokenBudget: cap }));
+    writeFileSync(join(home, "settings.json"), JSON.stringify({ ...JSON.parse(baseline), settingsVersion: 2, dailyTokenBudget: cap }));
     expect((await loadSettings()).dailyTokenBudget).toBe(cap);
     expect((await effectiveSettings(await loadAgent("default-cap"))).dailyTokenBudget).toBe(cap);
   }
@@ -61,7 +67,7 @@ it("suppresses the no-cost alert while capped, but explains explicit off only on
   await (rt as any).noCostNotice("no-cost-cap", "codex");
   const alerts = (await rt.store("no-cost-cap").messages()).filter((m) => m.kind === "alert");
   expect(alerts).toHaveLength(1); expect(alerts[0].urgent).toBe(true);
-  expect(alerts[0].text).toContain("tokens=20m");
+  expect(alerts[0].text).toContain("tokens=100m");
 });
 
 it("enforces both caps and propagates effective caps/report availability into control summaries/defaults", async () => {
@@ -72,9 +78,9 @@ it("enforces both caps and propagates effective caps/report availability into co
   await recordTurnUsage("ledger-cap", { ...row, runId: "tokens", tokens: { input: 4e6, output: 0, cacheRead: 0, cacheWrite: 0, total: 4e6 } });
   await recordTurnUsage("ledger-cap", { ...row, backend: "claude", sessionId: "old-claude", runId: "known-cost", sessionCostUsd: 90, tokens: null });
   const c = new ControlServer(rt, () => {}, () => {});
-  expect(await c.summary("ledger-cap")).toMatchObject({ budgetTokens: 20e6, tokensReported: true, costReported: true, spentUsd: 90, tokensToday: 4e6 });
-  expect(await (c as any).methods.defaults({})).toMatchObject({ dailyTokenBudget: 20e6 });
-  expect(await (rt as any).turnHeader("ledger-cap")).toContain(`daily token budget ${(20e6).toLocaleString()}`);
+  expect(await c.summary("ledger-cap")).toMatchObject({ budgetTokens: 100e6, tokensReported: true, costReported: true, spentUsd: 90, tokensToday: 4e6 });
+  expect(await (c as any).methods.defaults({})).toMatchObject({ dailyTokenBudget: 100e6 });
+  expect(await (rt as any).turnHeader("ledger-cap")).toContain(`daily token budget ${(100e6).toLocaleString()}`);
   await setSettings("ledger-cap", { dailyBudgetUsd: 50 });
   expect((await (rt as any).blocked("ledger-cap")).text).toContain("budget $50.00");
   await setSettings("ledger-cap", { dailyBudgetUsd: 0 });
@@ -83,7 +89,7 @@ it("enforces both caps and propagates effective caps/report availability into co
   expect((await (rt as any).blocked("ledger-cap")).text).toContain(`budget ${(1e6).toLocaleString()}`);
 });
 
-it("CLI tokens=off persists under the20m default, and a custom cap can be restored", async () => {
+it("CLI tokens=off persists under the 100m default, and a custom cap can be restored", async () => {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const { here } = await import("./helpers.js");
@@ -91,7 +97,7 @@ it("CLI tokens=off persists under the20m default, and a custom cap can be restor
   const c = new ControlServer(rt, () => {}, () => {}); await c.start(); c.open();
   const cli = (args: string[]) => promisify(execFile)(join(here, "..", "node_modules", ".bin", "tsx"), [join(here, "..", "src", "cli.ts"), ...args], { timeout: 10000, env: { ...process.env } });
   try {
-    expect((await cli(["settings", "cli-cap"])).stdout).toContain(`${(20e6).toLocaleString()} a day`);
+    expect((await cli(["settings", "cli-cap"])).stdout).toContain(`${(100e6).toLocaleString()} a day`);
     await cli(["set", "cli-cap", "tokens=off"]);
     expect((await effectiveSettings(await loadAgent("cli-cap"))).dailyTokenBudget).toBe(null);
     expect((await cli(["settings", "cli-cap"])).stdout).toContain("no limit");

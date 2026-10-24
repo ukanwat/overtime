@@ -35,7 +35,7 @@ it("new-agent draft shows the inherited cap and submits an explicit token off ch
   const { stop } = await runApp({ terminal: t as any, client: c as any, onQuit: () => {} });
   try {
     await wait(t, "Merge the dependency fix?"); t.press("\x0e"); await wait(t, "Name the new agent"); t.type("token-off"); t.press("\r");
-    await wait(t, "20m tokens a day");
+    await wait(t, "100m tokens a day");
     for (let n = 0; n < 16 && !(await t.screen()).includes("› Token budget"); n++) { t.press("\x1b[A"); await new Promise((r) => setTimeout(r, 20)); }
     expect(await t.screen()).toContain("› Token budget"); t.press("\r"); t.press("\x01"); t.press("\x0b"); t.type("off"); t.press("\r");
     await wait(t, "none");
