@@ -218,7 +218,9 @@ describe("terminal app, with a scripted daemon", () => {
     // Pinned above the message box, which stays yours.
     // In the message box's place: what it asks, its options numbered, its link, and how to answer.
     expect(s).toContain("── A question for you ──");
-    expect(s).toMatch(/┃ \? Merge the dependency fix\? +\d/);
+    // The whole question, with when it was asked at the rule's end.
+    expect(s).toMatch(/┃ \? Merge the dependency fix\?/);
+    expect(s).toMatch(/── A question for you ─+ \d/);
     expect(s).toContain("Dependabot opened #212");
     expect(s).toMatch(/1 +Merge it/);
     expect(s).toContain("↗ github.com/ukanwat/overtime/pull/212");
@@ -929,7 +931,7 @@ describe("terminal app, with a scripted daemon", () => {
   });
 
   it("answers the question shown with just its number, even with others waiting, and the next comes up", async () => {
-    const { t, c, seen } = await open(110, 30, twoOpen());
+    const { t, c, seen } = await open(110, 36, twoOpen());
     await seen("Question 1 of 2");
     t.type("1");
     t.press(KEY.enter);

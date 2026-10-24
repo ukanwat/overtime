@@ -2284,8 +2284,12 @@ export class App implements Component {
       const card = parts.length > 1;
       const hq = headed(q, "A question for you");
       const ind = card ? "  " : "";
-      rows.push({ s: line(spread(`${yellow(bold("?"))} ${bold(card ? q.title?.trim() || `${parts.length} questions for you` : hq.title)}`, muted(stamp(q.t)) + " ", w - 5)) });
+      // The whole question, wrapped, never cut: it's what you're answering. (When it was asked is on the rule above.)
+      const title = card ? q.title?.trim() || `${parts.length} questions for you` : hq.title;
+      wrap(`${yellow(bold("?"))} ${bold(title)}`, inner - 2).forEach((l, i) => rows.push({ s: line(i ? `  ${l}` : l) }));
       if (!card && hq.body) for (const l of markdownLines(hq.body, inner - 6)) rows.push({ s: line(`  ${linkify(l, q.links)}`), detail: true });
+      // A blank row between what it asks and what you can answer, and before the keys: three parts, easy to tell apart.
+      const gap: Row = { s: line(""), detail: true };
       parts.forEach((p, i) => {
         const cur = i === d.at;
         const picks = d.picks[i] ?? [];
@@ -2301,6 +2305,7 @@ export class App implements Component {
         // A recommendation that names an option is marked on it; anything else gets its own line.
         if (p.recommendation && rec < 0) for (const l of wrap(`${bold("I'd suggest:")} ${p.recommendation}`, inner - 6 - ind.length)) rows.push({ s: line(`  ${ind}${l}`), detail: true });
         const last = Math.max(0, ...picks);
+        if (p.options?.length) rows.push(gap);
         (p.options ?? []).forEach((o, k) => {
           const n = k + 1;
           const on = picks.includes(n);
@@ -2319,12 +2324,14 @@ export class App implements Component {
       const what = card ? "Dismiss these questions" : "Dismiss this question";
       const shown = `${d.dismiss ? inverse(bold(yellow(" 0 "))) : muted(" 0 ")} ${d.dismiss ? bold(what) : muted(what)}`;
       rows.push({ s: line(`  ${shown}${d.dismiss ? `  ${yellow("← Enter to dismiss")}` : ""}`), act: () => this.choose(q, 0), x0: 6, x1: 6 + visibleWidth(shown) });
-      rows.push({ s: line(muted(cut(this.questionHint(q, d.at), inner - 2))), detail: true, hint: true });
+      rows.push(gap, { s: line(muted(cut(this.questionHint(q, d.at), inner - 2))), detail: true, hint: true });
       return rows;
     };
     // On one: just it, and which of how many (Tab goes on to the next). Otherwise each waits as a line.
     const label = focus ? (open.length > 1 ? `Question ${open.indexOf(focus) + 1} of ${open.length}` : "A question for you") : `${open.length === 1 ? "A question" : `${open.length} questions`} for you · Tab to answer`;
-    const head: Row = { s: `${faint("──")} ${yellow(label)} ${faint("─".repeat(Math.max(0, w - visibleWidth(label) - 4)))}` };
+    // When the one you're on was asked, at the rule's far end.
+    const when = focus ? ` ${muted(stamp(focus.t))} ${faint("──")}` : "";
+    const head: Row = { s: `${faint("──")} ${yellow(label)} ${faint("─".repeat(Math.max(2, w - visibleWidth(label) - 4 - visibleWidth(when))))}${when}` };
     let waiting = focus ? [] : open.flatMap(row);
     let card = focus ? opened(focus) : [];
     const size = () => 1 + waiting.length + card.length;
