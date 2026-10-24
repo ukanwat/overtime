@@ -651,6 +651,8 @@ export class App implements Component {
   private loadingOlder: Promise<void> | null = null;
   /** The line each message started on, as last drawn. */
   private msgLine = new Map<string, number>();
+  /** The conversation as last laid out, and what it was laid out from (see renderMessages). */
+  private layout: { messages: Message[]; key: string; body: Line[]; bodyHits: { line: number; x0?: number; x1?: number; act: () => void | Promise<void> }[]; msgLine: Map<string, number>; linkLine: number; lastStart: number } | null = null;
   /** After older messages are added above: the message that was on screen, so the view stays on it. */
   private keep: { id: string; line: number; top: number } | null = null;
   /** Lines scrolled up past the top while older messages load, applied once they're in. */
@@ -2359,133 +2361,146 @@ export class App implements Component {
     let prev: Message | undefined;
     let lastStart = 0;
 
-    this.linkLine = -1;
-    this.msgLine.clear();
-    if (this.hasMore) body.push(muted("   ↑ older messages: ⇧↑ at the top loads them"), "");
-    if (!this.messages.length) body.push("", muted(`   No messages with ${a.name} yet.`));
+    // Laying out the whole conversation is the costly part of a frame, and frames come 10 a second while an
+    // agent works (for the spinners): lay it out again only when something it shows has changed.
+    const key = [a.name, w, this.hasMore, this.linkIdx, this.images.size, new Date().toDateString(), accent("·"), hasTints()].join("\u0000");
+    const cached = this.layout?.messages === this.messages && this.layout.key === key ? this.layout : null;
+    if (cached) {
+      body.push(...cached.body);
+      bodyHits.push(...cached.bodyHits);
+      this.msgLine = new Map(cached.msgLine);
+      this.linkLine = cached.linkLine;
+      lastStart = cached.lastStart;
+    } else {
+      this.linkLine = -1;
+      this.msgLine.clear();
+      if (this.hasMore) body.push(muted("   ↑ older messages: ⇧↑ at the top loads them"), "");
+      if (!this.messages.length) body.push("", muted(`   No messages with ${a.name} yet.`));
 
-    for (const m of this.messages) {
-      if (m.closes) continue; // a question's withdrawal or dismissal shows on the question itself
-      // An open question is only pinned above the message box, however long ago it was asked; once answered
-      // or withdrawn, it takes its place here, where it was asked.
-      if (isOpenQuestion(m)) continue;
-      const day = new Date(m.t).toDateString();
-      if (day !== lastDay) {
-        const label = day === new Date().toDateString() ? "Today" : day === new Date(Date.now() - 86400000).toDateString() ? "Yesterday" : new Date(m.t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-        const side = Math.max(2, Math.floor((w - label.length - 2) / 2));
-        if (body.length) body.push("");
-        body.push(faint("─".repeat(side)) + " " + muted(label) + " " + faint("─".repeat(Math.max(0, w - side - label.length - 2))), "");
-        lastDay = day;
-        prev = undefined;
-      }
-      lastStart = body.length;
-      this.msgLine.set(m.id, body.length);
-      const regroup = !prev || prev.from !== m.from || prev.kind !== "message" || m.kind !== "message" || new Date(m.t).getTime() - new Date(prev.t).getTime() > REGROUP_MIN * 60_000;
+      for (const m of this.messages) {
+        if (m.closes) continue; // a question's withdrawal or dismissal shows on the question itself
+        // An open question is only pinned above the message box, however long ago it was asked; once answered
+        // or withdrawn, it takes its place here, where it was asked.
+        if (isOpenQuestion(m)) continue;
+        const day = new Date(m.t).toDateString();
+        if (day !== lastDay) {
+          const label = day === new Date().toDateString() ? "Today" : day === new Date(Date.now() - 86400000).toDateString() ? "Yesterday" : new Date(m.t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+          const side = Math.max(2, Math.floor((w - label.length - 2) / 2));
+          if (body.length) body.push("");
+          body.push(faint("─".repeat(side)) + " " + muted(label) + " " + faint("─".repeat(Math.max(0, w - side - label.length - 2))), "");
+          lastDay = day;
+          prev = undefined;
+        }
+        lastStart = body.length;
+        this.msgLine.set(m.id, body.length);
+        const regroup = !prev || prev.from !== m.from || prev.kind !== "message" || m.kind !== "message" || new Date(m.t).getTime() - new Date(prev.t).getTime() > REGROUP_MIN * 60_000;
 
-      if (m.from === "you") {
-        // Yours: a tinted panel behind an accent bar, like Grok CLI's prompt blocks. The bar is in the same
-        // column as every other message's rule (two in), so the left edges of the conversation line up.
-        const row = (s: string) => "  " + accent("┃") + (hasTints() ? panel(" " + s, w - 4) : " " + s);
-        if (prev && body.at(-1) !== "") body.push("");
-        // An answer says which question it was for: several can be open, and others may have come in between.
-        const asked = m.replyTo ? this.messages.find((x) => x.id === m.replyTo) : undefined;
-        const answered = asked ? `answered ${cut(`"${shortQuestion(asked)}"`, Math.max(10, w - 25))}` : "answered";
-        body.push(row(spread(m.replyTo ? muted(answered) : "", muted(stamp(m.t)) + " ", w - 5)));
-        // The words one space past the bar, as in every other kind of message.
-        if (m.text) for (const l of paras(linkify(m.text, m.links), w - 7)) body.push(row(l));
-        t = this.pushExtras(m, body, bodyHits, w - 2, t, row);
-        body.push(row(""), "");
-      } else if (m.kind === "question") {
-        const line = (s: string) => `  ${faint("┃")} ${s}`;
-        if (body.length && body.at(-1) !== "") body.push("");
-        const hq = headed(m, "A question for you");
-        const parts = questionParts(m);
-        const card = parts.length > 1;
-        const title = card ? m.title?.trim() || `${parts.length} questions for you` : hq.title;
-        // On a card, each question's options sit under its "Q1" label.
-        const ind = card ? "  " : "";
-        // Answered or withdrawn: each question and all its options, the ones you chose marked and the rest muted,
-        // so you can see what you picked from. Read-only: no clicks or number keys, so it never looks still open.
-        const ans = m.answer!;
-        for (const l of paras(`${muted("?")} ${muted(title)}  ${muted(stamp(m.t))}`, inner - 4)) body.push(line(l));
-        parts.forEach((p, i) => {
-          const r = ans.closed ? {} : replyTo(ans, i);
-          const chosen = (r.choices ?? []).filter((n) => p.options?.[n - 1]);
-          if (card) {
-            body.push(line(""));
-            for (const l of paras(muted(`Q${i + 1}  ${p.text}`), inner - 4)) body.push(line(l));
-          }
-          if (p.options?.length) {
-            if (!card) body.push(line(""));
-            p.options.forEach((o, k) => {
-              const n = k + 1;
-              const on = chosen.includes(n);
-              // The same "n  label" as an unanswered option, behind a two-column gutter for the ✓; long labels
-              // wrap under themselves so no line runs past the edge.
-              const lead = `${n}  `;
-              const tag = "  · your answer";
-              const lines = wrap(optionLabel(o), inner - 6 - ind.length - lead.length - (on ? tag.length : 0));
-              lines.forEach((l, j) => {
-                const text = (j ? " ".repeat(lead.length) : lead) + l;
-                if (!on) body.push(line(`${ind}  ${muted(text)}`));
-                else body.push(line(`${ind}${j ? "  " : `${accent("✓")} `}${accent(bold(text))}${j === lines.length - 1 ? muted(tag) : ""}`));
+        if (m.from === "you") {
+          // Yours: a tinted panel behind an accent bar, like Grok CLI's prompt blocks. The bar is in the same
+          // column as every other message's rule (two in), so the left edges of the conversation line up.
+          const row = (s: string) => "  " + accent("┃") + (hasTints() ? panel(" " + s, w - 4) : " " + s);
+          if (prev && body.at(-1) !== "") body.push("");
+          // An answer says which question it was for: several can be open, and others may have come in between.
+          const asked = m.replyTo ? this.messages.find((x) => x.id === m.replyTo) : undefined;
+          const answered = asked ? `answered ${cut(`"${shortQuestion(asked)}"`, Math.max(10, w - 25))}` : "answered";
+          body.push(row(spread(m.replyTo ? muted(answered) : "", muted(stamp(m.t)) + " ", w - 5)));
+          // The words one space past the bar, as in every other kind of message.
+          if (m.text) for (const l of paras(linkify(m.text, m.links), w - 7)) body.push(row(l));
+          t = this.pushExtras(m, body, bodyHits, w - 2, t, row);
+          body.push(row(""), "");
+        } else if (m.kind === "question") {
+          const line = (s: string) => `  ${faint("┃")} ${s}`;
+          if (body.length && body.at(-1) !== "") body.push("");
+          const hq = headed(m, "A question for you");
+          const parts = questionParts(m);
+          const card = parts.length > 1;
+          const title = card ? m.title?.trim() || `${parts.length} questions for you` : hq.title;
+          // On a card, each question's options sit under its "Q1" label.
+          const ind = card ? "  " : "";
+          // Answered or withdrawn: each question and all its options, the ones you chose marked and the rest muted,
+          // so you can see what you picked from. Read-only: no clicks or number keys, so it never looks still open.
+          const ans = m.answer!;
+          for (const l of paras(`${muted("?")} ${muted(title)}  ${muted(stamp(m.t))}`, inner - 4)) body.push(line(l));
+          parts.forEach((p, i) => {
+            const r = ans.closed ? {} : replyTo(ans, i);
+            const chosen = (r.choices ?? []).filter((n) => p.options?.[n - 1]);
+            if (card) {
+              body.push(line(""));
+              for (const l of paras(muted(`Q${i + 1}  ${p.text}`), inner - 4)) body.push(line(l));
+            }
+            if (p.options?.length) {
+              if (!card) body.push(line(""));
+              p.options.forEach((o, k) => {
+                const n = k + 1;
+                const on = chosen.includes(n);
+                // The same "n  label" as an unanswered option, behind a two-column gutter for the ✓; long labels
+                // wrap under themselves so no line runs past the edge.
+                const lead = `${n}  `;
+                const tag = "  · your answer";
+                const lines = wrap(optionLabel(o), inner - 6 - ind.length - lead.length - (on ? tag.length : 0));
+                lines.forEach((l, j) => {
+                  const text = (j ? " ".repeat(lead.length) : lead) + l;
+                  if (!on) body.push(line(`${ind}  ${muted(text)}`));
+                  else body.push(line(`${ind}${j ? "  " : `${accent("✓")} `}${accent(bold(text))}${j === lines.length - 1 ? muted(tag) : ""}`));
+                });
               });
-            });
+            }
+            if (ans.closed) return;
+            if (!chosen.length && !r.note && card) body.push(line(muted(`${ind}  (left unanswered)`)));
+            else if (!chosen.length) {
+              // In your own words (older answers kept only the whole text).
+              if (p.options?.length && !card) body.push(line(""));
+              for (const l of paras(`${ind}${accent("✓")} You answered: ${r.note ?? ans.text ?? ""}`, inner - 4)) body.push(line(l));
+            } else if (r.note) {
+              if (!card) body.push(line(""));
+              for (const l of paras(muted(r.note), inner - 4 - ind.length)) body.push(line(ind + l));
+            }
+          });
+          if (ans.closed) {
+            if (parts.some((p) => p.options?.length)) body.push(line(""));
+            // Muted like the rest of the closed card, never red: a withdrawal isn't a denial.
+            for (const l of paras(closedLine(ans, a.name), inner - 4)) body.push(line(muted(l)));
+          } else if (card && ans.note) {
+            body.push(line(""));
+            for (const l of paras(muted(ans.note), inner - 4)) body.push(line(l));
           }
-          if (ans.closed) return;
-          if (!chosen.length && !r.note && card) body.push(line(muted(`${ind}  (left unanswered)`)));
-          else if (!chosen.length) {
-            // In your own words (older answers kept only the whole text).
-            if (p.options?.length && !card) body.push(line(""));
-            for (const l of paras(`${ind}${accent("✓")} You answered: ${r.note ?? ans.text ?? ""}`, inner - 4)) body.push(line(l));
-          } else if (r.note) {
-            if (!card) body.push(line(""));
-            for (const l of paras(muted(r.note), inner - 4 - ind.length)) body.push(line(ind + l));
+          t = this.pushExtras(m, body, bodyHits, w, t, line);
+          body.push("");
+        } else if (m.kind === "agent-message") {
+          // Between this agent and another: quiet, labelled with both names, never in the agent's own voice.
+          if (body.length && body.at(-1) !== "") body.push("");
+          body.push(`  ${muted(bold(`${m.fromAgent} → ${m.toAgent}`))}  ${muted(stamp(m.t))}${muted("  · between agents")}`);
+          const ind = (s: string) => "  " + faint("│") + " " + s;
+          for (const l of paras(linkify(muted(m.text), m.links), inner)) body.push(ind(l));
+        } else if (m.kind === "alert") {
+          const line = (s: string) => `  ${red("┃")} ${s}`;
+          if (body.length && body.at(-1) !== "") body.push("");
+          const ha = headed(m, "Something went wrong");
+          body.push(line(`${red(bold(ha.title))}  ${muted(stamp(m.t))}${m.from === "overtime" ? muted("  · from Overtime") : ""}`));
+          if (ha.body) for (const l of markdownLines(ha.body, inner - 4)) body.push(line(linkify(l, m.links)));
+          t = this.pushExtras(m, body, bodyHits, w, t, line);
+          body.push("");
+        } else {
+          // The agent's words, and Overtime's notes: plain text, the name only when the speaker changes.
+          // A blank line before every message, so separate messages never read as one; the name and time
+          // only when the speaker changes (or after a pause).
+          if (body.length && body.at(-1) !== "") body.push("");
+          if (regroup) body.push(`  ${m.from === "agent" ? accent(bold(a.name)) : muted(bold("Overtime"))}  ${muted(stamp(m.t))}`);
+          // A faint bar down the side of each message, unbroken across its own blank lines, so where one
+          // message ends and the next begins is always visible.
+          const ind = (s: string) => "  " + faint("│") + " " + s;
+          if (m.kind === "report" && m.title) body.push(ind(`${accent("▣")} ${bold(m.title)}`));
+          const text = m.kind === "report" && m.title && m.text.startsWith(m.title) ? m.text.slice(m.title.length).trim() : m.text;
+          // The agent's words as Markdown (bold, italics, lists, quotes, code, tables); Overtime's notes plain.
+          if (text) {
+            const lines = m.from === "overtime" ? paras(linkify(muted(text), m.links)) : markdownLines(text, inner).map((l) => linkify(l, m.links));
+            for (const l of lines) body.push(ind(l));
           }
-        });
-        if (ans.closed) {
-          if (parts.some((p) => p.options?.length)) body.push(line(""));
-          // Muted like the rest of the closed card, never red: a withdrawal isn't a denial.
-          for (const l of paras(closedLine(ans, a.name), inner - 4)) body.push(line(muted(l)));
-        } else if (card && ans.note) {
-          body.push(line(""));
-          for (const l of paras(muted(ans.note), inner - 4)) body.push(line(l));
+          t = this.pushExtras(m, body, bodyHits, w, t, ind);
         }
-        t = this.pushExtras(m, body, bodyHits, w, t, line);
-        body.push("");
-      } else if (m.kind === "agent-message") {
-        // Between this agent and another: quiet, labelled with both names, never in the agent's own voice.
-        if (body.length && body.at(-1) !== "") body.push("");
-        body.push(`  ${muted(bold(`${m.fromAgent} → ${m.toAgent}`))}  ${muted(stamp(m.t))}${muted("  · between agents")}`);
-        const ind = (s: string) => "  " + faint("│") + " " + s;
-        for (const l of paras(linkify(muted(m.text), m.links), inner)) body.push(ind(l));
-      } else if (m.kind === "alert") {
-        const line = (s: string) => `  ${red("┃")} ${s}`;
-        if (body.length && body.at(-1) !== "") body.push("");
-        const ha = headed(m, "Something went wrong");
-        body.push(line(`${red(bold(ha.title))}  ${muted(stamp(m.t))}${m.from === "overtime" ? muted("  · from Overtime") : ""}`));
-        if (ha.body) for (const l of markdownLines(ha.body, inner - 4)) body.push(line(linkify(l, m.links)));
-        t = this.pushExtras(m, body, bodyHits, w, t, line);
-        body.push("");
-      } else {
-        // The agent's words, and Overtime's notes: plain text, the name only when the speaker changes.
-        // A blank line before every message, so separate messages never read as one; the name and time
-        // only when the speaker changes (or after a pause).
-        if (body.length && body.at(-1) !== "") body.push("");
-        if (regroup) body.push(`  ${m.from === "agent" ? accent(bold(a.name)) : muted(bold("Overtime"))}  ${muted(stamp(m.t))}`);
-        // A faint bar down the side of each message, unbroken across its own blank lines, so where one
-        // message ends and the next begins is always visible.
-        const ind = (s: string) => "  " + faint("│") + " " + s;
-        if (m.kind === "report" && m.title) body.push(ind(`${accent("▣")} ${bold(m.title)}`));
-        const text = m.kind === "report" && m.title && m.text.startsWith(m.title) ? m.text.slice(m.title.length).trim() : m.text;
-        // The agent's words as Markdown (bold, italics, lists, quotes, code, tables); Overtime's notes plain.
-        if (text) {
-          const lines = m.from === "overtime" ? paras(linkify(muted(text), m.links)) : markdownLines(text, inner).map((l) => linkify(l, m.links));
-          for (const l of lines) body.push(ind(l));
-        }
-        t = this.pushExtras(m, body, bodyHits, w, t, ind);
+        prev = m;
       }
-      prev = m;
+      this.layout = { messages: this.messages, key, body: [...body], bodyHits: [...bodyHits], msgLine: new Map(this.msgLine), linkLine: this.linkLine, lastStart };
     }
 
     // While the agent works on what you just said, show that it's on it (and what it's doing right now).

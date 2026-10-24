@@ -131,7 +131,7 @@ describe("agents messaging each other", () => {
       try {
         await rt.messageAgent(i % 2 ? "bob" : "ann", i % 2 ? "ann" : "bob", `ping ${i}`);
       } catch (e: any) {
-        expect(e.message).toMatch(/Not sent: .*20 messages today/);
+        expect(e.message).toMatch(/Not sent: .*100 messages today/);
         refused++;
       }
     }
