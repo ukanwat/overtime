@@ -149,7 +149,7 @@ list, the person adds it to pi's own `models.json`.
 - `message` - message another public agent (listed in the tool, with its job and where its `AGENT.md`
   and conversation are: read them, never write them). Only when the person asked or your `AGENT.md` says
   when; when they tell you, write that rule into `AGENT.md`. It wakes them, shows quietly in both
-  conversations, and a pair can exchange 100 a day.
+  conversations, and a pair can exchange 1000 a day.
 - `done` - helpers only: hand back the result.
 - `update` - helpers only: tell the agent how it's going while you keep working (`urgent` wakes it now).
 - `skill` - load a skill by name (or list them).

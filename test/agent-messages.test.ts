@@ -131,11 +131,11 @@ describe("agents messaging each other", () => {
       try {
         await rt.messageAgent(i % 2 ? "bob" : "ann", i % 2 ? "ann" : "bob", `ping ${i}`);
       } catch (e: any) {
-        expect(e.message).toMatch(/Not sent: .*100 messages today/);
+        expect(e.message).toMatch(/Not sent: .*1000 messages today/);
         refused++;
       }
     }
-    // Earlier tests already exchanged a few; whatever was left of the 20 went through, the rest didn't.
+    // Earlier tests already exchanged a few; whatever was left of the limit went through, the rest didn't.
     expect(refused).toBeGreaterThan(0);
     expect(await alerts()).toBe(1);
     await expect(rt.messageAgent("ann", "bob", "again")).rejects.toThrow(/Not sent/);

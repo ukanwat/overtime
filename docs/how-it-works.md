@@ -132,7 +132,7 @@ Deliberately few, because every tool costs context on every turn:
 | `spawn` | start a helper (up to 6 at once) |
 | `tell` | tell one of its helpers something: a correction, more to go on, or a follow-up for a finished one |
 | `helpers` | its helpers right now: what each is doing, and recent results |
-| `message` | message another agent, when you asked it to or its AGENT.md says when (public agents only; at most 100 a day between any two, then you're alerted) |
+| `message` | message another agent, when you asked it to or its AGENT.md says when (public agents only; at most 1000 a day between any two, then you're alerted) |
 | `done`, `update` | (helpers only) hand the result back; say how it's going meanwhile |
 | `skill` | load a skill (or list them) |
 

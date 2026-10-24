@@ -161,7 +161,7 @@ export function reflectDue(s: AgentState, backlog: ReflectBacklog, today: Reflec
 
 const MAX_HELPERS = 6;
 /** Messages a pair of agents may exchange in a day (both directions together), so two can't loop forever. */
-export const AGENT_MESSAGES_PER_DAY = 100;
+export const AGENT_MESSAGES_PER_DAY = 1000;
 /** Finished helpers' worktrees and copies are removed after this long (git branches are kept). */
 const HELPER_KEEP_MS = 7 * 24 * 3600_000;
 /** A non-git workspace is copied for a helper only below these sizes; above, the helper gets an empty folder. */
