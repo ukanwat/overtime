@@ -660,6 +660,8 @@ export class App implements Component {
   /** Lines scrolled up past the top while older messages load, applied once they're in. */
   private pendingUp = 0;
   private leftW = 0;
+  /** On a narrow screen (a phone), the agent list in the whole window instead of the conversation: ← opens it. */
+  private listOpen = false;
   /** How soon (ms) something drawn in the last frame changes by itself: a state glyph. Infinity if nothing does. */
   private motion = Infinity;
   private loadedFor = "";
@@ -965,6 +967,15 @@ export class App implements Component {
       if (files) return this.attach(files);
     }
     if (this.overlay) return this.overlayKey(data);
+    if (this.listOpen) {
+      if (matchesKey(data, Key.up) || matchesKey(data, Key.down)) return this.select(this.sel + (matchesKey(data, Key.up) ? -1 : 1));
+      // Enter (or → or Esc) opens the agent chosen; ← again goes back to it too.
+      if ([Key.enter, Key.escape, Key.right, Key.left].some((k) => matchesKey(data, k))) {
+        this.listOpen = false;
+        return this.tui.requestRender();
+      }
+      return;
+    }
 
     if (matchesKey(data, Key.ctrl("n"))) return this.select(this.agents.length);
     if (matchesKey(data, Key.ctrl("r"))) return this.wake();
@@ -992,6 +1003,11 @@ export class App implements Component {
     // → moves right, into the selected agent's settings (← or Esc comes back), as long as you aren't typing.
     if (!typing && !this.onNewRow && this.agent && matchesKey(data, Key.right)) return this.showSettings();
     if (!typing && data === "?") return this.show({ kind: "help" });
+    // ← on a narrow screen, where there's no list beside the conversation, shows the list.
+    if (!typing && this.width < NARROW && this.agents.length && matchesKey(data, Key.left)) {
+      this.listOpen = true;
+      return this.tui.requestRender();
+    }
 
     if (matchesKey(data, Key.escape)) {
       // With text selected, Esc lets go of the selection first; pressed again, it clears the message.
@@ -2059,6 +2075,16 @@ export class App implements Component {
     this.paneRows = TOP + bodyH;
     this.listRows = rows - 1;
     this.width = width;
+    if (!narrow) this.listOpen = false;
+    if (this.listOpen) {
+      // Nothing of the message box is on screen: a click there isn't one in the box.
+      this.box.top = this.box.bottom = -1;
+      const list = this.renderAgents(width, rows - TOP - 1);
+      const out: string[] = Array(TOP).fill("");
+      for (let i = 0; i < rows - TOP - 1; i++) out.push(fit(list[i] ?? "", width));
+      out.push(fit(this.renderFooter(width), width));
+      return out;
+    }
 
     // The gap above the panes is padding only: the divider between them still runs to the top edge.
     const out: string[] = Array(TOP).fill(narrow ? "" : " ".repeat(leftW) + faint("│"));
@@ -2122,6 +2148,7 @@ export class App implements Component {
       const row = TOP + lines.length;
       const pick = () => {
         this.overlay = null;
+        this.listOpen = false;
         this.select(idx);
       };
       this.hits.push({ row, x0: 0, x1: w, act: pick }, { row: row + 1, x0: 0, x1: w, act: pick });
@@ -2236,7 +2263,9 @@ export class App implements Component {
     const btn = open ? inverse(" Settings ") : `${muted("⚙")} Settings ${muted("→")}`;
     const btnW = visibleWidth(btn) + 1;
     this.hits.push({ row: TOP, x0: x + w - btnW, x1: x + w, act: () => (open ? ((this.overlay = null), this.tui.requestRender()) : this.showSettings()) });
-    const where = narrow && this.agents.length > 1 ? muted(`  ${this.sel + 1}/${this.agents.length} ↑↓`) : "";
+    const where = narrow && this.agents.length > 1 ? muted(`  ${this.sel + 1}/${this.agents.length} · ← all`) : "";
+    // There, its name opens the list of agents too.
+    if (narrow) this.hits.push({ row: TOP, x0: x, x1: x + 2 + visibleWidth(a.name + where), act: () => ((this.listOpen = true), this.tui.requestRender()) });
     const lines = [spread(`  ${bold(a.name)}${where}  ${state}`, btn + " ", w)];
     const doing = own ? italic(muted(own)) : "";
     const meta = `  ·  ${a.backend}${a.model ? ` · ${a.model}` : ""}`;

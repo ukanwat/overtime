@@ -1532,10 +1532,29 @@ describe("terminal app, with a scripted daemon", () => {
 
   it("shows one pane on a narrow terminal and still switches agents with ↑↓", async () => {
     const { t, seen } = await open(70, 24);
-    await seen("1/5 ↑↓");
+    await seen("1/5 · ← all");
     expect((await t.screen()).split("\n").every((l) => l.length <= 70)).toBe(true);
     t.press(KEY.down);
     await seen("game-builder  2/5");
+  });
+
+  it("shows the whole agent list on a narrow terminal with ←, and Enter opens the one chosen", async () => {
+    const { t, seen } = await open(50, 30);
+    await seen("1/5 · ← all");
+    t.press("\x1b[D");
+    await until(async () => (await t.screen()).includes("New agent"));
+    const list = await t.screen();
+    expect(list).toContain("repo-keeper");
+    expect(list).toContain("game-builder");
+    expect(list).not.toContain("1/5");
+    t.press(KEY.down);
+    t.press(KEY.enter);
+    await seen("game-builder  2/5");
+    // Its name opens the list again, as ← does.
+    const lines = (await t.screen()).split("\n");
+    const y = lines.findIndex((l) => l.includes("game-builder  2/5"));
+    click(t, lines[y].indexOf("game-builder"), y);
+    await until(async () => (await t.screen()).includes("New agent"));
   });
 
   it("uses one accent, yellow only for what needs you, red only for failures, on a dark theme", async () => {
