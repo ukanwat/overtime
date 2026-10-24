@@ -175,15 +175,17 @@ Your agents are on the left, like DMs. On the right is your conversation with th
 nothing else: its messages, its reports, its questions, and yours. While it's answering, its reply
 streams in as it writes.
 
-- **Move** with ↑↓; the conversation follows. Just type to message the selected agent: what you type
-  is always a message, even with questions open.
-- **Questions** wait for you together, pinned just above the message box, newest last, so they never
-  scroll away and you can answer any time. Tab (or a click) goes to one and ↑↓ to another; then pick
-  with its number keys (one or several), or type an answer in your own words in the box, and Enter.
-  Esc goes back to the message you were writing, keeping what you'd picked. On a card of several
-  questions, Tab moves between them and Enter on the last sends them all. Once answered, a question
-  shows in the conversation where it was asked, with your answer, and your reply says which question
-  it answered.
+- **Move** with ↑↓; the conversation follows. Just type to message the selected agent.
+- **Questions** take the message box's place, one at a time, oldest first ("Question 1 of 3" when
+  several wait), and show nowhere else until answered. Pick with its number keys (one or several) or
+  type the option, or write an answer in your own words, and Enter: it's sent straight away and the
+  next question comes up; with none left, the message box is back. Tab goes on to the next question
+  (⇧Tab back). Esc writes a message instead, keeping what you'd picked: the questions then wait above
+  the box, a line each (Tab goes back to them; just an option's number typed there still answers the
+  oldest), until a new one comes. A question never takes the box while you're writing in it. On a card
+  of several questions, Tab moves between them and Enter on the last sends them all. Once answered, a
+  question shows in the conversation where it was asked, however long ago, with your answer, and your
+  reply says which question it answered.
 - **Attach** a file or image by dragging it into the terminal. It's copied into the agent's folder.
 - **Settings** (→, Ctrl+P, or Tab when no question is open): backend and model, daily budget, workspace, protected paths, MCP servers,
   skills, its schedule and helpers, plus wake, stop and archive.

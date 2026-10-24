@@ -11,7 +11,7 @@ fakeHome();
 const { Runtime } = await import("../src/daemon/runtime.js");
 const { ControlServer } = await import("../src/daemon/control.js");
 const { DaemonClient } = await import("../src/daemon/client.js");
-const { runApp } = await import("../src/tui/app.js");
+const { runApp, quickChoice } = await import("../src/tui/app.js");
 const style = await import("../src/tui/style.js");
 
 const KEY = { enter: "\r", esc: "\x1b", up: "\x1b[A", down: "\x1b[B", tab: "\t", bs: "\x7f", pgup: "\x1b[5~", ctrlN: "\x0e", ctrlL: "\x0c", ctrlS: "\x13", ctrlT: "\x14", ctrlR: "\x12" };
@@ -96,12 +96,10 @@ describe("terminal app, against a real daemon", () => {
     await until(async () => existsSync(f) && readFileSync(f, "utf8").includes('load your \\"overtime-docs\\" skill'), 30_000, "skill note delivered");
   });
 
-  it("pins a question above the message box; Tab goes to it, a number picks an option and Enter answers", async () => {
+  it("puts a question that comes in where the message box was; a number picks an option and Enter answers", async () => {
     t.type("PASS ASK");
     t.press(KEY.enter);
     await seen("Bridge or ferry?", 40_000);
-    await seen("A question for you · Tab to answer");
-    t.press(KEY.tab);
     await seen("Press 1–2 to pick one or more");
     t.press("1");
     await seen("Enter to answer"); // one key alone never answers
@@ -218,9 +216,17 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("Merge the dependency fix?");
     const s = await t.screen();
     // Pinned above the message box, which stays yours.
-    expect(s).toContain("A question for you · Tab to answer");
-    expect(s).toMatch(/┃ \? Merge the dependency fix\? +· Merge it \/ Wait for 1\.35 \/ Close it/);
-    expect(s).toContain("Message repo-keeper  ·  Tab to answer its question");
+    // In the message box's place: what it asks, its options numbered, its link, and how to answer.
+    expect(s).toContain("── A question for you ──");
+    expect(s).toMatch(/┃ \? Merge the dependency fix\? +\d/);
+    expect(s).toContain("Dependabot opened #212");
+    expect(s).toMatch(/1 +Merge it/);
+    expect(s).toContain("↗ github.com/ukanwat/overtime/pull/212");
+    expect(s).toContain("Press 1–3 to pick one or more");
+    expect(s).toContain('Your answer to "Merge the dependency fix?"');
+    // Only there: never in the conversation as well.
+    expect(s.split("Merge the dependency fix?").length).toBe(3); // the card, and the box saying what it answers
+    expect(s).not.toContain("Waiting for your answer");
     expect(s).toContain(" ● repo-keeper");
   });
 
@@ -837,12 +843,6 @@ describe("terminal app, with a scripted daemon", () => {
 
   it("lets you pick several options of a question with their number keys, ticked, then answers with Enter", async () => {
     const { t, c, seen } = await open();
-    await seen("Merge the dependency fix?");
-    // In your message, a number is just a number.
-    t.press("1");
-    await seen("› 1");
-    t.press(KEY.esc);
-    t.press(KEY.tab);
     await seen("Dismiss this question");
     t.press("1");
     t.press("3");
@@ -868,8 +868,6 @@ describe("terminal app, with a scripted daemon", () => {
     const q = c.data.messages["repo-keeper"].find((m: any) => m.id === "m5");
     q.single = true;
     const { t, seen } = await open(120, 36, c);
-    await seen("Merge the dependency fix?");
-    t.press(KEY.tab);
     await seen("Press 1–3 to choose");
     t.press("1");
     await seen("Merge it ✓");
@@ -897,70 +895,174 @@ describe("terminal app, with a scripted daemon", () => {
     return from < 0 ? [] : lines.slice(from, lines.findIndex((l, i) => i > from && l.includes("╭")));
   };
 
-  it("pins every open question together at the end, newest last, and keeps them in view as you scroll back", async () => {
-    const { t, seen } = await open(110, 24, twoOpen());
-    await seen("2 questions for you · Tab to answer");
-    let p = await pinned(t);
-    expect(p).toHaveLength(3);
-    expect(p[1]).toContain("? Merge the dependency fix?");
-    expect(p[2]).toContain("? Which Node versions should CI test?");
-    // Below the newest message: the agent carried on after asking, and the questions sit after that.
-    const s = await t.screen();
-    expect(s.indexOf("Meanwhile I'm updating the lockfile")).toBeLessThan(s.lastIndexOf("? Which Node versions"));
-    // In the conversation, where it was asked, each one says it waits below.
-    expect(s).toContain("↓ Waiting for your answer, pinned below");
-    for (let i = 0; i < 4; i++) t.press(KEY.pgup);
+  it("shows the open questions one at a time in the message box's place, oldest first, saying how many", async () => {
+    const { t, seen } = await open(110, 30, twoOpen());
+    await seen("Question 1 of 2");
+    let s = await t.screen();
+    expect(s).toContain("? Merge the dependency fix?");
+    // The other waits its turn, and appears nowhere else: not in the conversation either.
+    expect(s).not.toContain("Which Node versions");
+    // Below the newest message: the agent carried on after asking, and the question sits after that.
+    expect(s.indexOf("Meanwhile I'm updating the lockfile")).toBeLessThan(s.indexOf("? Merge the dependency fix?"));
+    for (let i = 0; i < 4; i++) {
+      t.press(KEY.pgup);
+      await sleep(100);
+      const up = await t.screen();
+      expect(up.split("Dependabot opened").length).toBe(2); // the card only
+      expect(up).not.toContain("Which Node versions");
+    }
     await seen("newer below");
-    p = await pinned(t);
-    expect(p[1]).toContain("? Merge the dependency fix?");
-    expect(p[2]).toContain("? Which Node versions should CI test?");
-    // Calm: nothing in the stack moves by itself.
+    expect(await t.screen()).toContain("Question 1 of 2");
+    // Calm: nothing moves by itself.
     const before = await t.screen();
     await sleep(600);
     expect(await t.screen()).toBe(before);
+    // Esc: your message box, the questions waiting above it as a line each, oldest first.
+    t.press(KEY.esc);
+    await seen("2 questions for you · Tab to answer");
+    const p = await pinned(t);
+    expect(p).toHaveLength(3);
+    expect(p[1]).toContain("? Merge the dependency fix?");
+    expect(p[2]).toContain("? Which Node versions should CI test?");
+    s = await t.screen();
+    expect(s).toContain("Message repo-keeper  ·  Tab to answer its 2 questions");
   });
 
-  it("sends what you type as a message while questions are open, never as an answer", async () => {
-    const { t, c, seen } = await open(110, 24, twoOpen());
-    await seen("Tab to answer its 2 questions");
+  it("answers the question shown with just its number, even with others waiting, and the next comes up", async () => {
+    const { t, c, seen } = await open(110, 30, twoOpen());
+    await seen("Question 1 of 2");
     t.type("1");
-    t.type(" more thing: how is the lockfile going?");
+    t.press(KEY.enter);
+    await until(async () => c.calls.some((k) => k.method === "answer"), 5_000, "answered");
+    expect(c.calls.find((k) => k.method === "answer")!.params).toEqual({ name: "repo-keeper", questionId: "m5", choice: 1 });
+    expect(c.calls.some((k) => k.method === "send")).toBe(false);
+    await seen('Answered "Merge the dependency fix?": Merge it');
+    // The next takes its place; the answered one shows where it was asked.
+    await seen("? Which Node versions should CI test?");
+    const s = await t.screen();
+    expect(s).toContain("── A question for you ──");
+    expect(s).toContain("✓ 1  Merge it  · your answer");
+    expect(s.indexOf("✓ 1  Merge it")).toBeLessThan(s.indexOf("Meanwhile I'm updating the lockfile"));
+  });
+
+  it("takes an option's words typed out as that option, in any case", async () => {
+    const { t, c, seen } = await open(110, 40);
+    await seen("Press 1–3");
+    t.type("  wait FOR 1.35 ");
+    t.press(KEY.enter);
+    await until(async () => c.calls.some((k) => k.method === "answer"), 5_000, "answered");
+    expect(c.calls.find((k) => k.method === "answer")!.params).toEqual({ name: "repo-keeper", questionId: "m5", choice: 2 });
+  });
+
+  it("answers in your own words with anything else; a number that's no option is caught, never sent", async () => {
+    const { t, c, seen } = await open(110, 40);
+    await seen("Press 1–3");
+    t.press("5");
+    await seen("? 5");
+    t.press(KEY.enter);
+    await seen("There's no option 5: press 1–3, or write your answer in words.");
+    expect(c.calls.some((k) => k.method === "answer" || k.method === "send")).toBe(false);
+    t.press(KEY.bs);
+    t.type("only after CI is green");
+    t.press(KEY.enter);
+    await until(async () => c.calls.some((k) => k.method === "answer"), 5_000, "answered");
+    expect(c.calls.find((k) => k.method === "answer")!.params).toEqual({ name: "repo-keeper", questionId: "m5", text: "only after CI is green" });
+    // None left: the message box is back.
+    await seen("Message repo-keeper");
+  });
+
+  it("writes a message instead after Esc; just a number there still answers the question that was shown", async () => {
+    const { t, c, seen } = await open(110, 30, twoOpen());
+    await seen("Question 1 of 2");
+    t.press(KEY.esc);
+    await seen("Tab to answer its 2 questions");
+    t.type("1 more thing: how is the lockfile going?");
     t.press(KEY.enter);
     await until(async () => c.calls.some((k) => k.method === "send"), 5_000, "sent");
     expect(c.calls.find((k) => k.method === "send")!.params).toEqual({ name: "repo-keeper", text: "1 more thing: how is the lockfile going?" });
     expect(c.calls.some((k) => k.method === "answer")).toBe(false);
     await seen("1 more thing: how is the lockfile going?");
-    expect((await pinned(t)).length).toBe(3); // both still open, still pinned
+    // Left for your message: they stay out of the box until you go to them, or a new one comes.
+    expect((await pinned(t)).length).toBe(3);
+    expect(await t.screen()).toContain("› ");
+    t.type("5");
+    t.press(KEY.enter);
+    await until(async () => c.calls.filter((k) => k.method === "send").length === 2, 5_000, "5 sent as a message");
+    t.type("1");
+    t.press(KEY.enter);
+    await until(async () => c.calls.some((k) => k.method === "answer"), 5_000, "answered");
+    expect(c.calls.find((k) => k.method === "answer")!.params).toEqual({ name: "repo-keeper", questionId: "m5", choice: 1 });
   });
 
-  it("answers the second of two: Tab, ↓, a number and Enter; the first stays pinned", async () => {
-    const { t, c, seen } = await open(110, 24, twoOpen());
-    await seen("2 questions for you");
+  it("brings a new question to the box, but never while you're writing there", async () => {
+    const { t, c, app, seen } = await open(110, 30);
+    await seen("Press 1–3");
+    t.press(KEY.esc);
+    await seen("A question for you · Tab to answer");
+    t.type("half a message");
+    const iso = new Date().toISOString();
+    c.data.messages["repo-keeper"].push({ id: "q9", t: iso, from: "agent", kind: "question", text: "Tag it 0.2.2?", options: ["Yes", "Not yet"] });
+    await app.refresh();
+    await seen("2 questions for you · Tab to answer");
+    expect(await t.screen()).toContain("› half a message");
+    // Sent: the new one comes to the box (not the one you left for your message).
+    t.press(KEY.enter);
+    await until(async () => c.calls.some((k) => k.method === "send"), 5_000, "sent");
+    await seen("Question 2 of 2");
+    expect(await t.screen()).toContain("? Tag it 0.2.2?");
+  });
+
+  it("reaches an open question's link with Ctrl+L, in its card", async () => {
+    const { t, seen, opened } = await open(110, 40);
+    await seen("↗ github.com/ukanwat/overtime/pull/212");
+    t.press(KEY.ctrlL); // the newest first: the open question's, after the conversation's
+    await seen("Enter opens");
+    const lines = (await t.screen()).split("\n");
+    expect(lines.findIndex((l) => l.includes("Enter opens"))).toBeGreaterThan(lines.findIndex((l) => l.includes("A question for you")));
+    t.press(KEY.enter);
+    await until(async () => opened.length > 0, 5_000, "link opened");
+    expect(opened.at(-1)).toBe("https://github.com/ukanwat/overtime/pull/212");
+  });
+
+  it("takes a typed answer only for one question with one part and options", () => {
+    const q = { id: "q", t: "", from: "agent", kind: "question", text: "Which?", options: ["1. Merge it", "Wait"] } as any;
+    expect(quickChoice(q, "1")).toBe(1);
+    expect(quickChoice(q, " 2 ")).toBe(2);
+    expect(quickChoice(q, "0")).toBe(0);
+    expect(quickChoice(q, "3")).toBe(0);
+    expect(quickChoice(q, "merge it")).toBe(1);
+    expect(quickChoice(q, "1. MERGE IT")).toBe(1);
+    expect(quickChoice(q, "merge")).toBe(0);
+    expect(quickChoice(q, "1, 2")).toBe(0);
+    expect(quickChoice({ ...q, options: undefined }, "1")).toBe(0);
+    expect(quickChoice({ ...q, questions: [{ text: "a", options: ["x"] }, { text: "b", options: ["y"] }] }, "1")).toBe(0);
+  });
+
+  it("goes on to the next with Tab, and answers that one; the other then takes the box", async () => {
+    const { t, c, seen } = await open(110, 30, twoOpen());
+    await seen("Question 1 of 2");
     t.press(KEY.tab);
-    await seen("▸ ? Merge the dependency fix?");
-    expect(await t.screen()).toContain('Your answer to "Merge the dependency fix?"');
-    t.press(KEY.down);
-    await seen("▸ ? Which Node versions should CI test?");
+    await seen("Question 2 of 2");
+    await seen("? Which Node versions should CI test?");
+    expect(await t.screen()).toContain('Your answer to "Which Node versions should CI test?"');
     t.press("2");
     await seen("20 and 22 ✓");
     t.press(KEY.enter);
     await until(async () => c.calls.some((k) => k.method === "answer"), 5_000, "answered");
     expect(c.calls.find((k) => k.method === "answer")!.params).toEqual({ name: "repo-keeper", questionId: "q2", choice: 2 });
-    await seen('Answered "Which Node versions should CI test?": 20 and 22 · 1 more open: Tab to answer');
-    const p = await pinned(t);
-    expect(p[0]).toContain("A question for you");
-    expect(p[1]).toContain("? Merge the dependency fix?");
-    expect(p.join("\n")).not.toContain("Which Node versions");
-    // The box is your message again.
-    expect(await t.screen()).toContain("Message repo-keeper  ·  Tab to answer its question");
+    await seen('Answered "Which Node versions should CI test?": 20 and 22');
+    await seen("── A question for you ──");
+    expect(await t.screen()).toContain("? Merge the dependency fix?");
   });
 
   it("goes back to your message with Esc, as you left it, keeping what you picked for the question", async () => {
-    const { t, c, seen } = await open(110, 24, twoOpen());
-    await seen("2 questions for you");
+    const { t, c, seen } = await open(110, 30, twoOpen());
+    await seen("Question 1 of 2");
+    t.press(KEY.esc);
+    await seen("2 questions for you · Tab to answer");
     t.type("half a thought");
     t.press(KEY.tab);
-    await seen("▸ ? Merge the dependency fix?");
+    await seen("Question 1 of 2");
     expect(await t.screen()).not.toContain("half a thought");
     t.press("3");
     t.type("x");
@@ -975,7 +1077,7 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("? x");
     // Tab on through the questions, and past the newest back to your message.
     t.press(KEY.tab);
-    await seen("▸ ? Which Node versions");
+    await seen("Question 2 of 2");
     t.press(KEY.tab);
     await seen("› half a thought");
   });
@@ -1008,15 +1110,13 @@ describe("terminal app, with a scripted daemon", () => {
     const c = cardClient();
     const { t, seen } = await open(110, 40, c);
     await seen("Before I cut the 2.0 release");
-    expect(await t.screen()).toContain("· 3 questions");
-    t.press(KEY.tab);
     await seen("▸ Q1");
     let s = await t.screen();
     expect(s).toContain("▸ Q1  Which platforms should the release build for?");
     expect(s).toMatch(/ {2}Q2 {2}Bump to 2\.0\.0 or ship as 1\.9\.0\?/);
     expect(s).toContain("Q3  Who should I credit in the release notes?");
     expect(s).toContain("Dismiss these questions");
-    expect(s).toContain("Question 1 of 3");
+    expect(s).toContain("Q1 of 3");
     t.press("1");
     t.press("3");
     await seen("Windows x64 ✓");
@@ -1028,12 +1128,9 @@ describe("terminal app, with a scripted daemon", () => {
     t.press("1"); // takes one: 1 replaces 2
     await seen("2.0.0: the config format changed ✓");
     expect(await t.screen()).not.toContain("keep it minor ✓");
-    // ⇧Tab goes back; ↑↓ stay on the questions (there's only this one open), never moving between agents.
+    // ⇧Tab goes back.
     t.press("\x1b[Z");
     await seen("▸ Q1");
-    t.press(KEY.up);
-    await sleep(100);
-    expect(await t.screen()).toContain("repo-keeper  ●");
     t.press(KEY.tab);
     await seen("▸ Q2");
     // Enter before the last question goes on to the next one.
@@ -1052,8 +1149,7 @@ describe("terminal app, with a scripted daemon", () => {
   it("sends only the questions you answered on a card, and says the rest stay unanswered", async () => {
     const c = cardClient();
     const { t, seen } = await open(110, 40, c);
-    await seen("Before I cut the 2.0 release");
-    t.press(KEY.tab);
+    await seen("▸ Q1");
     t.press(KEY.tab);
     t.press(KEY.tab);
     await seen("▸ Q3");
@@ -1075,8 +1171,7 @@ describe("terminal app, with a scripted daemon", () => {
   it("dismisses a whole card with 0 then Enter", async () => {
     const c = cardClient();
     const { t, seen } = await open(110, 40, c);
-    await seen("Before I cut the 2.0 release");
-    t.press(KEY.tab);
+    await seen("▸ Q1");
     t.press("0");
     await seen("Enter to dismiss");
     t.press(KEY.enter);
@@ -1103,8 +1198,6 @@ describe("terminal app, with a scripted daemon", () => {
     const q = c.data.messages["repo-keeper"].find((m: any) => m.id === "m5");
     q.text += "\n\n" + Array.from({ length: 30 }, (_, i) => `Detail ${i} about the bump.`).join("\n\n");
     const { t, seen } = await open(120, 30, c);
-    await seen("A question for you");
-    t.press(KEY.tab);
     await seen("Dismiss this question");
     const s = await t.screen();
     expect(s).toContain("1  Merge it");
@@ -1113,11 +1206,11 @@ describe("terminal app, with a scripted daemon", () => {
 
   it("copies only the words you selected in the conversation: no agent list, divider or message bars", async () => {
     const { t, tui, seen } = await open();
-    await seen("Merge the dependency fix?");
+    await seen("The flaky tui test");
     const lines = (await t.screen()).split("\n");
-    const y = lines.findIndex((l) => l.includes("Dependabot opened"));
-    const x = lines[y].indexOf("Dependabot");
-    // From the question's first word, down two rows and back over into the agent list.
+    const y = lines.findIndex((l) => l.includes("The flaky tui test"));
+    const x = lines[y].indexOf("The flaky");
+    // From the message's first word, down two rows and back over into the agent list.
     t.press(`\x1b[<0;${x + 1};${y + 1}M`);
     t.press(`\x1b[<32;${x + 61};${y + 2}M`);
     t.press(`\x1b[<32;${4};${y + 3}M`);
@@ -1125,7 +1218,7 @@ describe("terminal app, with a scripted daemon", () => {
     await sleep(100);
     // What a release would copy (not released here: that would write this machine's clipboard).
     const text: string = (tui as any).getActiveSelectionText();
-    expect(text.split("\n")[0]).toMatch(/^Dependabot opened #212/);
+    expect(text.split("\n")[0]).toMatch(/^The flaky tui test/);
     expect(text.split("\n").length).toBe(3);
     expect(text).not.toMatch(/[│┃]/);
     for (const l of text.split("\n")) expect(l).not.toMatch(/^\s/);
@@ -1170,6 +1263,7 @@ describe("terminal app, with a scripted daemon", () => {
   it("keeps what you were writing with its agent when you move to another", async () => {
     const { t, c, seen } = await open();
     await seen("Merge the dependency fix?");
+    t.press(KEY.esc); // a message, not an answer
     t.type("delete the old branches");
     await seen("delete the old branches");
     t.press(KEY.down);

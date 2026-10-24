@@ -229,10 +229,12 @@ they type `/`). Load that skill and follow it for that message.
 ## The person's side
 
 - `overtime` opens the app: agents on the left, the conversation on the right. ↑↓ moves between agents,
-  → opens settings, typing always writes a message. Open questions are pinned together above the message
-  box (newest last) and stay there until answered; Tab (or a click) goes to one, ↑↓ to another, then 1-9
-  picks options (several unless it takes one) or the box takes an answer in their own words, and Enter
-  answers; Esc goes back to their message. On a card of several questions Tab moves between them and
+  → opens settings, typing writes a message. Open questions take the message box's place one at a time,
+  oldest first ("Question 1 of 3"), and show nowhere else until answered: 1-9 picks options (several
+  unless it takes one), typing an option's words picks it, other words are a written answer, and Enter
+  sends it at once and brings up the next; Tab goes to the next question. Esc writes a message instead
+  (the questions wait above the box as a line each until a new one comes or Tab; just an option's number
+  typed there still answers the oldest). On a card of several questions Tab moves between them and
   Enter on the last sends them. Answered ones show in the conversation where they were asked, with the
   answer. Drag a file in to attach it, ? for keys.
 - Commands: `overtime new <name>`, `ls`, `send <name> "..." [--attach file]`, `messages <name>`,

@@ -61,6 +61,10 @@ describe("the message box edits like a text box", () => {
     const r = await runApp({ terminal: t as any, client: c as any, onQuit: () => void quits++, opener: () => {}, clipboard: (text) => (copied.push(text), true) });
     stops.push(r.stop);
     await until(async () => (await t.screen()).includes("Merge the dependency fix?"), 30_000, "the app on screen");
+    // Its open question takes the box's place; Esc: the message box, which is what these are about.
+    await until(async () => (await t.screen()).includes("Press 1–3"), 30_000, "the question in the box");
+    t.press(K.esc);
+    await until(async () => (await t.screen()).includes("Tab to answer its question"), 30_000, "the message box");
     const value = () => r.app.input.getValue();
     const selected = () => r.app.input.selectedText();
     /** Type into the box and let the frame catch up. */
@@ -297,14 +301,14 @@ describe("the message box edits like a text box", () => {
     await keys(K.shiftOptLeft);
     expect(selected()).toBe("something");
     const { y, lines } = await textAt();
-    const convo = lines.findIndex((l) => l.includes("Dependabot opened"));
+    const convo = lines.findIndex((l) => l.includes("Overtime keeps retrying"));
     await keys(press(60, convo));
     expect(selected()).toBe("");
     await keys(release(60, convo));
     const footer = lines.length - 1;
     await keys(press(1, footer), drag(60, y), drag(60, convo));
     const text: string | undefined = (tui as any).getActiveSelectionText();
-    expect(text ?? "").not.toContain("Dependabot");
+    expect(text ?? "").not.toContain("Overtime keeps retrying");
     expect(text ?? "").not.toContain("something");
     await keys(release(60, convo));
   });

@@ -174,6 +174,30 @@ function ownLinks(m: Message): NonNullable<Message["links"]> {
   return (m.links ?? []).filter((l) => !files.has(l.target) && !seen.has(l.target) && seen.add(l.target));
 }
 
+/** A question still waiting on an answer: pinned above the message box, never in the conversation. */
+function isOpenQuestion(m: Message): boolean {
+  return m.kind === "question" && !m.answer;
+}
+
+/** The option typed out as just its number or its words (any case), or 0 when it's anything else. */
+export function optionNamed(options: string[] | undefined, typed: string): number {
+  const t = typed.trim().toLowerCase();
+  if (!t || !options?.length) return 0;
+  if (/^\d{1,3}$/.test(t)) return Number(t) >= 1 && Number(t) <= options.length ? Number(t) : 0;
+  return options.findIndex((o) => o.trim().toLowerCase() === t || optionLabel(o).toLowerCase() === t) + 1;
+}
+
+/** The option a question's answer names, typed as its number or words; 0 for anything else, or a card of several. */
+export function quickChoice(q: Message, typed: string): number {
+  const parts = questionParts(q);
+  return parts.length === 1 ? optionNamed(parts[0].options, typed) : 0;
+}
+
+/** What Ctrl+L can step to in a message: its links, then its files. */
+function targetsOf(m: Message): string[] {
+  return [...ownLinks(m).map((l) => l.target), ...(m.attachments ?? []).map((x) => x.path)];
+}
+
 /** How Markdown from agents looks: quiet, readable in any theme, one accent colour. */
 const MD_THEME: MarkdownTheme = {
   heading: (t) => bold(t),
@@ -573,7 +597,8 @@ export class App implements Component {
   open: Message[] = [];
   /**
    * The open question you've gone to (Tab, a click), or null: the message box is yours, and what you type
-   * there is a message, never an answer. While a question has focus, the box takes your answer to it.
+   * there is a message (bar just an option of the one question open: see submit). While a question has focus,
+   * the box takes your answer to it.
    */
   asking: string | null = null;
   /**
@@ -584,6 +609,11 @@ export class App implements Component {
   private answers = new Map<string, { id: string; at: number; picks: number[][]; notes: (string | undefined)[]; dismiss: boolean }>();
   /** The message you were writing when you went to the questions, given back when you leave them. */
   private held: string | null = null;
+  /** The open questions you've seen come in, for the agent seenFor: one new since comes to the message box. */
+  private seenOpen = new Set<string>();
+  private seenFor = "";
+  /** Questions you left with Esc for your message: they wait above the box (Tab) instead of coming back to it. */
+  private declined = new Set<string>();
   fieldInput = new Input({ prompt: "", placeholderStyle: muted });
   pending: PendingAttachment[] = [];
   /** What you'd started writing (and attaching) to each agent, kept while you look at another one. */
@@ -719,8 +749,16 @@ export class App implements Component {
         }
         this.open = r?.open ?? openQuestions(fresh);
         // A question answered or withdrawn meanwhile (here, in the CLI, by the agent) lets go of its focus and draft.
-        for (const id of this.answers.keys()) if (!this.open.some((q) => q.id === id)) this.answers.delete(id);
+        // (Only this agent's: what you'd started on another agent's question waits for you there.)
+        for (const id of this.answers.keys()) if (!this.open.some((q) => q.id === id) && fresh.some((m) => m.id === id)) this.answers.delete(id);
         if (this.asking && !this.open.some((q) => q.id === this.asking)) this.leaveQuestions(false);
+        // Come to an agent with questions, or a new one asked: the oldest takes the message box's place, as
+        // long as you aren't writing there. Otherwise it waits above the box (Tab), never grabbing it.
+        const asked = this.seenFor !== a.name || this.open.some((q) => !this.seenOpen.has(q.id));
+        if (this.seenFor !== a.name) this.declined.clear();
+        this.seenFor = a.name;
+        this.seenOpen = new Set(this.open.map((q) => q.id));
+        if (asked) this.offerQuestion();
         // Older messages you loaded stay: a refresh only brings the latest ones, and dropping the rest
         // would pull the conversation out from under where you're reading.
         const k = this.loadedFor === a.name && fresh.length ? this.messages.findIndex((m) => m.id === fresh[0].id) : -1;
@@ -954,11 +992,11 @@ export class App implements Component {
     if (matchesKey(data, Key.escape)) {
       // With text selected, Esc lets go of the selection first; pressed again, it clears the message.
       if (this.input.selection()) this.input.deselect();
+      else if (this.linkIdx >= 0 && !typing) this.linkIdx = -1;
       else if (q && this.choosing?.dismiss) this.choosing.dismiss = false;
       // On a question, Esc goes back to your message; what you'd picked or written for it stays.
-      else if (q) this.leaveQuestions();
+      else if (q) this.putAside();
       else if (typing) this.input.setValue("");
-      else if (this.linkIdx >= 0) this.linkIdx = -1;
       else if (this.pending.length) this.pending = [];
       return this.tui.requestRender();
     }
@@ -976,8 +1014,7 @@ export class App implements Component {
         this.input.handleInput(data);
         return this.tui.requestRender();
       }
-      // On a question, they move between the open questions; down past the newest is your message again.
-      if (q) return this.stepQuestion(matchesKey(data, Key.up) ? -1 : 1);
+      // Between agents, even on a question (Tab goes between questions): it waits for you here.
       return this.select(this.sel + (matchesKey(data, Key.up) ? -1 : 1));
     }
     if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.pageDown)) return this.scrollBy(matchesKey(data, Key.pageUp) ? -PAGE : PAGE);
@@ -1000,12 +1037,14 @@ export class App implements Component {
     }
     if (matchesKey(data, Key.enter)) {
       if (this.onNewRow) return this.create();
-      if (q) return this.enterAnswer(q);
-      if (typing || this.pending.length) return this.submit();
-      if (this.linkIdx >= 0) {
+      // A link picked with Ctrl+L opens, even on a question, as long as nothing's typed.
+      if (this.linkIdx >= 0 && !typing) {
         const t = this.targets()[this.linkIdx];
         if (t) this.openLink(t);
+        return;
       }
+      if (q) return this.enterAnswer(q);
+      if (typing || this.pending.length) return this.submit();
       return;
     }
     this.input.handleInput(data);
@@ -1118,6 +1157,12 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
+  /** Esc, or Tab past the last: back to your message, and the questions open now wait above it until you go to them. */
+  private putAside(): void {
+    for (const x of this.open) this.declined.add(x.id);
+    this.leaveQuestions();
+  }
+
   /** Tab: on through a card's questions, then the next open question, then back to your message (⇧Tab: back). */
   private tabQuestions(dir: 1 | -1): void {
     const q = this.questionInFocus();
@@ -1128,17 +1173,18 @@ export class App implements Component {
     const at = this.draft(q).at + dir;
     if (at >= 0 && at < questionParts(q).length) return this.focusQuestion(q, at);
     const next = this.open[this.open.indexOf(q) + dir];
-    if (!next) return this.leaveQuestions();
+    if (!next) return this.putAside();
     this.focusQuestion(next, dir > 0 ? 0 : questionParts(next).length - 1);
   }
 
-  /** ↑↓ on a question: the open question above or below; below the newest is your message again. */
-  private stepQuestion(dir: 1 | -1): void {
-    const q = this.questionInFocus();
-    if (!q) return;
-    const next = this.open[this.open.indexOf(q) + dir];
-    if (next) this.focusQuestion(next);
-    else if (dir > 0) this.leaveQuestions();
+  /**
+   * The oldest open question takes the message box's place, the box taking your answer to it, unless you're
+   * writing a message there (or on a question already): it never takes what you're writing.
+   */
+  private offerQuestion(): void {
+    const q = this.open.find((x) => !this.declined.has(x.id));
+    if (this.asking || !q || this.onNewRow || this.input.getValue() || this.pending.length) return;
+    this.focusQuestion(q);
   }
 
   /**
@@ -1166,17 +1212,28 @@ export class App implements Component {
     const d = this.draft(q);
     if (d.dismiss) return this.dismiss(q);
     d.notes[d.at] = this.input.getValue() || undefined;
+    // An option's number or words typed out, with nothing picked, is that option picked; a number that's no
+    // option is surely a slip, not an answer.
+    const options = questionParts(q)[d.at]?.options;
+    const typed = d.notes[d.at]?.trim() ?? "";
+    const n = d.picks[d.at]?.length ? 0 : optionNamed(options, typed);
+    if (n) [d.picks[d.at], d.notes[d.at]] = [[n], undefined];
+    else if (options?.length && /^\d{1,3}$/.test(typed)) return this.say(`There's no option ${typed}: press ${options.length === 1 ? "1" : `1–${options.length}`}, or write your answer in words.`, "info");
     if (d.at < questionParts(q).length - 1) return this.moveQuestion(q, 1);
     return this.answer(q);
   }
 
-  /** The question is done with: back to your message, and how many are still open, so none is forgotten. */
+  /**
+   * The question is done with: the next open one takes its place, or your message comes back (the one you
+   * were writing, if any; then how many are still open, so none is forgotten).
+   */
   private async closed(q: Message, said: string): Promise<void> {
     this.answers.delete(q.id);
     if (this.asking === q.id) this.leaveQuestions(false);
     this.scroll = Number.MAX_SAFE_INTEGER;
     await this.refresh();
-    const left = this.open.length;
+    this.offerQuestion();
+    const left = this.asking ? 0 : this.open.length;
     this.say(left ? `${said} · ${left} more open: Tab to answer` : said, "ok");
   }
 
@@ -1195,7 +1252,7 @@ export class App implements Component {
     const keys = n ? `Press ${n === 1 ? "1" : `1–${n}`} to ${p.single ? "choose" : n === 1 ? "pick it" : "pick one or more"}` : "";
     if (parts.length < 2) return n ? `${keys}, or type your answer below. 0 dismisses.` : "Type your answer below. 0 dismisses.";
     const last = at === parts.length - 1;
-    return `Question ${at + 1} of ${parts.length}: ${keys ? `${keys.toLowerCase()}, or type` : "type"} below. ${last ? "Enter sends your answers" : "Enter goes to the next"} · 0 dismisses all.`;
+    return `Q${at + 1} of ${parts.length}: ${keys ? `${keys.toLowerCase()}, or type` : "type"} below. ${last ? "Enter sends your answers" : "Enter goes to the next"} · 0 dismisses all.`;
   }
 
   /** Send your answer to a question: what you picked on each of its questions, and any words of your own. */
@@ -1234,12 +1291,29 @@ export class App implements Component {
       }
     }
     if (!text && !this.pending.length) return;
+    // Just an option's number or words, with a question open (the oldest, with one part): that's the answer
+    // to it, as if chosen on its card, even written in your message. Anything else is a message.
+    const q = !this.pending.length ? this.open[0] : undefined;
+    const n = q ? quickChoice(q, text) : 0;
+    if (q && n) {
+      const had = this.answers.get(q.id);
+      this.input.setValue("");
+      this.answers.set(q.id, { id: q.id, at: 0, picks: [[n]], notes: [], dismiss: false });
+      try {
+        return await this.answer(q);
+      } catch (e) {
+        // Nothing lost to an error: what you typed, and anything you'd started on its card.
+        if (had) this.answers.set(q.id, had);
+        else this.answers.delete(q.id);
+        this.input.setValue(text);
+        throw e;
+      }
+    }
     const sent = this.pending;
     this.input.setValue("");
     this.pending = [];
     this.tui.requestRender();
     try {
-      // Always a message, even with questions open: you answer one by going to it (Tab, or a click).
       await this.c.call("send", sent.length ? { name: a.name, text, attachments: sent.map((p) => p.path) } : { name: a.name, text });
     } catch (e) {
       // Put it back, so nothing typed is ever lost to an error.
@@ -1249,6 +1323,8 @@ export class App implements Component {
     }
     this.scroll = Number.MAX_SAFE_INTEGER;
     await this.refresh();
+    // Sent: a question that came in while you wrote takes the box now (not one you left for your message).
+    this.offerQuestion();
     // Delivered to the agent's inbox either way; say when it can't be answered yet, and why.
     const now = this.agents.find((x) => x.name === a.name);
     if (now?.offlineSince) this.say(`Sent. There's no internet right now: ${a.name} answers once it's back.`, "info");
@@ -1314,9 +1390,12 @@ export class App implements Component {
     if (note) this.say(note, "info");
   }
 
-  /** Everything Ctrl+L steps through: each message's links, then its files, in order. */
+  /**
+   * Everything Ctrl+L steps through: each message's links, then its files, in order down the conversation,
+   * then the open questions' in the order they're pinned below it.
+   */
   private targets(): string[] {
-    return this.messages.flatMap((m) => [...ownLinks(m).map((l) => l.target), ...(m.attachments ?? []).map((x) => x.path)]);
+    return [...this.messages.filter((m) => !m.closes && !isOpenQuestion(m)).flatMap(targetsOf), ...this.open.flatMap(targetsOf)];
   }
 
   /** Steps from the newest link backwards, since the newest is what you usually want. */
@@ -2095,7 +2174,8 @@ export class App implements Component {
       while (body.length < bodyH) body.splice(msgH, 0, "");
       const top = TOP + head.length + bodyH - pinned.lines.length;
       for (const h of pinned.hits) this.hits.push({ row: top + h.line, x0: x + (h.x0 ?? 0), x1: Math.min(x + w, x + (h.x1 ?? w)), act: h.act });
-      pinned.lines.forEach((_, i) => this.textCols.set(top + i, [x + 4, x + w]));
+      // A selection there copies only the words, from where each row's start (past the bar and any indent).
+      pinned.lines.forEach((l, i) => this.textCols.set(top + i, [x + (/^  ┃ +/.exec(stripTerminalSequences(l))?.[0].length ?? 4), x + w]));
     }
     return [...head, ...body.slice(0, bodyH)];
   }
@@ -2155,9 +2235,10 @@ export class App implements Component {
   }
 
   /**
-   * The open questions, pinned together just above the message box, newest last: one line each, and the one
-   * you've gone to opened up with its options. At most maxH rows, so the conversation always keeps some room:
-   * a long question's details give way first (they're in the conversation), then the other questions' lines.
+   * The open questions, just above the message box and only here (never in the conversation, until answered).
+   * The one you're on, in the box's place, one at a time: what it asks and its options, and which of how many
+   * open it is. Left for your message, they wait as one line each, oldest first (Tab goes to them). At most
+   * maxH rows, so the conversation always keeps some room: a long question's details give way first.
    */
   private renderQuestions(w: number, maxH: number): { lines: string[]; hits: { line: number; x0?: number; x1?: number; act: () => void }[] } {
     const open = this.open;
@@ -2166,17 +2247,34 @@ export class App implements Component {
     const focus = this.questionInFocus();
     const line = (s: string) => `  ${yellow("┃")} ${s}`;
     const wrap = (s: string, width: number) => (s.trim() ? wrapTextWithAnsi(s, Math.max(8, width)) : [""]);
-    type Row = { s: string; act?: () => void; x0?: number; x1?: number; detail?: boolean };
+    type Row = { s: string; act?: () => void; x0?: number; x1?: number; detail?: boolean; hint?: boolean };
+    // Where each open question's links start among Ctrl+L's targets: after the conversation's.
+    const first = new Map<string, number>();
+    let base = this.targets().length - open.reduce((n, q) => n + targetsOf(q).length, 0);
+    for (const q of open) {
+      first.set(q.id, base);
+      base += targetsOf(q).length;
+    }
+    // A question's links and files, each a click away; the one picked with Ctrl+L marked, so Enter has something to point at.
+    const links = (q: Message, all: boolean): Row[] =>
+      targetsOf(q).flatMap((target, i) => {
+        const picked = first.get(q.id)! + i === this.linkIdx;
+        if (!all && !picked) return [];
+        const label = tilde(ownLinks(q).find((l) => l.target === target)?.label ?? (q.attachments ?? []).find((x) => x.path === target)?.name ?? target);
+        const s = picked ? inverse(` ↗ ${cut(label, Math.max(10, inner - 26))} `) + muted("  Enter opens") : accent(`↗ ${link(/^[a-z]+:/i.test(target) ? target : pathToFileURL(target).href, underline(cut(label, inner - 6)))}`);
+        return [{ s: line(`  ${s}`), act: () => this.openLink(target), x0: 6, x1: 6 + visibleWidth(s) }];
+      });
     // One line for a question you aren't on: what it asks, its options or how many questions, when.
-    const row = (q: Message): Row => {
+    const row = (q: Message): Row[] => {
       const parts = questionParts(q);
       const d = this.answers.get(q.id);
       // An answer you've started (and left with Esc): marked up front, where a long line can't cut it off.
       const begun = d && (d.picks.some((p) => p?.length) || d.notes.some((n) => n?.trim())) ? ` ${accent("✎")}` : "";
       const what = parts.length > 1 ? `${parts.length} questions` : (q.options ?? []).map(optionLabel).join(" / ");
-      return { s: line(spread(`${yellow("?")}${begun} ${shortQuestion(q, 200)}${what ? muted(`  · ${what}`) : ""}`, muted(stamp(q.t)) + " ", w - 5)), act: () => this.focusQuestion(q) };
+      return [{ s: line(spread(`${yellow("?")}${begun} ${shortQuestion(q, 200)}${what ? muted(`  · ${what}`) : ""}`, muted(stamp(q.t)) + " ", w - 5)), act: () => this.focusQuestion(q) }, ...links(q, false)];
     };
-    // The one you're on: its options live (numbers, clicks), the question of a card you're on opened up.
+    // The one you're on, opened up: what it asks, its options numbered and live (numbers, clicks), a card's
+    // question opened up.
     const opened = (q: Message): Row[] => {
       const rows: Row[] = [];
       const d = this.draft(q);
@@ -2184,12 +2282,8 @@ export class App implements Component {
       const card = parts.length > 1;
       const hq = headed(q, "A question for you");
       const ind = card ? "  " : "";
-      rows.push({ s: line(spread(`${yellow(bold("▸ ?"))} ${bold(card ? q.title?.trim() || `${parts.length} questions for you` : hq.title)}`, muted(stamp(q.t)) + " ", w - 5)) });
-      if (!card && hq.body) {
-        // Its details, briefly: the whole of them is in the conversation, where it was asked.
-        const more = wrap(hq.body.replace(/\s+/g, " "), inner - 6);
-        more.slice(0, 2).forEach((l, i) => rows.push({ s: line(`  ${muted(i === 1 && more.length > 2 ? cut(l, inner - 8) + "…" : l)}`), detail: true }));
-      }
+      rows.push({ s: line(spread(`${yellow(bold("?"))} ${bold(card ? q.title?.trim() || `${parts.length} questions for you` : hq.title)}`, muted(stamp(q.t)) + " ", w - 5)) });
+      if (!card && hq.body) for (const l of markdownLines(hq.body, inner - 6)) rows.push({ s: line(`  ${linkify(l, q.links)}`), detail: true });
       parts.forEach((p, i) => {
         const cur = i === d.at;
         const picks = d.picks[i] ?? [];
@@ -2219,26 +2313,36 @@ export class App implements Component {
         const own = d.notes[i]?.trim();
         if (own && !cur) rows.push({ s: line(`  ${ind}${accent("✎")} ${cut(own, inner - 8)}`) });
       });
+      rows.push(...links(q, true));
       const what = card ? "Dismiss these questions" : "Dismiss this question";
       const shown = `${d.dismiss ? inverse(bold(yellow(" 0 "))) : muted(" 0 ")} ${d.dismiss ? bold(what) : muted(what)}`;
       rows.push({ s: line(`  ${shown}${d.dismiss ? `  ${yellow("← Enter to dismiss")}` : ""}`), act: () => this.choose(q, 0), x0: 6, x1: 6 + visibleWidth(shown) });
-      rows.push({ s: line(muted(cut(this.questionHint(q, d.at), inner - 2))), detail: true });
+      rows.push({ s: line(muted(cut(this.questionHint(q, d.at), inner - 2))), detail: true, hint: true });
       return rows;
     };
-    const label = `${open.length === 1 ? "A question" : `${open.length} questions`} for you${focus ? "" : " · Tab to answer"}`;
+    // On one: just it, and which of how many (Tab goes on to the next). Otherwise each waits as a line.
+    const label = focus ? (open.length > 1 ? `Question ${open.indexOf(focus) + 1} of ${open.length}` : "A question for you") : `${open.length === 1 ? "A question" : `${open.length} questions`} for you · Tab to answer`;
     const head: Row = { s: `${faint("──")} ${yellow(label)} ${faint("─".repeat(Math.max(0, w - visibleWidth(label) - 4)))}` };
-    const at = focus ? open.indexOf(focus) : open.length;
-    let above = open.slice(0, at).map(row);
+    let waiting = focus ? [] : open.flatMap(row);
     let card = focus ? opened(focus) : [];
-    let below = focus ? open.slice(at + 1).map(row) : [];
-    const size = () => 1 + above.length + card.length + below.length;
-    // Too tall: details first, then the other questions fold into one line each side, then the card's top.
+    const size = () => 1 + waiting.length + card.length;
+    // Too tall: details first (a long one's last lines, ending in "…" so it's clear there was more, then the
+    // rest, then the hint), then the card's top; waiting lines, the oldest folded into one.
+    if (size() > maxH) {
+      const excess = size() - maxH;
+      const info = card.flatMap((r, i) => (r.detail && !r.hint ? [i] : []));
+      // At least a line of them with the "…", or none: a "…" alone says nothing.
+      if (excess < info.length - 1) {
+        const drop = new Set(info.slice(info.length - excess));
+        const end = info[info.length - excess - 1];
+        card = card.map((r, i) => (i === end ? { ...r, s: line(`  ${muted("…")}`) } : r)).filter((_, i) => !drop.has(i));
+      } else card = card.filter((r) => !r.detail || r.hint);
+    }
     if (size() > maxH) card = card.filter((r) => !r.detail);
-    const fold = (rows: Row[], word: string): Row[] => (rows.length > 1 ? [{ s: line(muted(`${word} ${rows.length} more open question${rows.length === 1 ? "" : "s"}`)) }] : rows);
-    if (size() > maxH && focus) [above, below] = [fold(above, "↑"), fold(below, "↓")];
-    if (size() > maxH && !focus) above = [...fold(above.slice(0, above.length - (maxH - 2)), "↑"), ...above.slice(-(maxH - 2))];
-    if (size() > maxH) card = [card[0], ...card.slice(card.length - Math.max(0, maxH - 2 - above.length - below.length))];
-    const rows = [head, ...above, ...card, ...below].slice(0, maxH);
+    const fold = (rows: Row[]): Row[] => (rows.length > 1 ? [{ s: line(muted(`↑ ${rows.length} more open question${rows.length === 1 ? "" : "s"}`)) }] : rows);
+    if (size() > maxH && !focus) waiting = [...fold(waiting.slice(0, waiting.length - (maxH - 2))), ...waiting.slice(-(maxH - 2))];
+    if (size() > maxH) card = [card[0], ...card.slice(card.length - Math.max(0, maxH - 2))];
+    const rows = [head, ...waiting, ...card].slice(0, maxH);
     const hits = rows.flatMap((r, i) => (r.act ? [{ line: i, x0: r.x0, x1: r.x1, act: r.act }] : []));
     return { lines: rows.map((r) => r.s), hits };
   }
@@ -2262,6 +2366,9 @@ export class App implements Component {
 
     for (const m of this.messages) {
       if (m.closes) continue; // a question's withdrawal or dismissal shows on the question itself
+      // An open question is only pinned above the message box, however long ago it was asked; once answered
+      // or withdrawn, it takes its place here, where it was asked.
+      if (isOpenQuestion(m)) continue;
       const day = new Date(m.t).toDateString();
       if (day !== lastDay) {
         const label = day === new Date().toDateString() ? "Today" : day === new Date(Date.now() - 86400000).toDateString() ? "Yesterday" : new Date(m.t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -2289,8 +2396,7 @@ export class App implements Component {
         t = this.pushExtras(m, body, bodyHits, w - 2, t, row);
         body.push(row(""), "");
       } else if (m.kind === "question") {
-        const open = !m.answer;
-        const line = (s: string) => `  ${open ? yellow("┃") : faint("┃")} ${s}`;
+        const line = (s: string) => `  ${faint("┃")} ${s}`;
         if (body.length && body.at(-1) !== "") body.push("");
         const hq = headed(m, "A question for you");
         const parts = questionParts(m);
@@ -2298,77 +2404,53 @@ export class App implements Component {
         const title = card ? m.title?.trim() || `${parts.length} questions for you` : hq.title;
         // On a card, each question's options sit under its "Q1" label.
         const ind = card ? "  " : "";
-        if (!open && m.answer) {
-          // Answered: each question and all its options, the ones you chose marked and the rest muted, so you
-          // can see what you picked from. Read-only: no clicks or number keys, so it never looks still open.
-          const ans = m.answer;
-          for (const l of paras(`${muted("?")} ${muted(title)}  ${muted(stamp(m.t))}`, inner - 4)) body.push(line(l));
-          parts.forEach((p, i) => {
-            const r = ans.closed ? {} : replyTo(ans, i);
-            const chosen = (r.choices ?? []).filter((n) => p.options?.[n - 1]);
-            if (card) {
-              body.push(line(""));
-              for (const l of paras(muted(`Q${i + 1}  ${p.text}`), inner - 4)) body.push(line(l));
-            }
-            if (p.options?.length) {
-              if (!card) body.push(line(""));
-              p.options.forEach((o, k) => {
-                const n = k + 1;
-                const on = chosen.includes(n);
-                // The same "n  label" as an unanswered option, behind a two-column gutter for the ✓; long labels
-                // wrap under themselves so no line runs past the edge.
-                const lead = `${n}  `;
-                const tag = "  · your answer";
-                const lines = wrap(optionLabel(o), inner - 6 - ind.length - lead.length - (on ? tag.length : 0));
-                lines.forEach((l, j) => {
-                  const text = (j ? " ".repeat(lead.length) : lead) + l;
-                  if (!on) body.push(line(`${ind}  ${muted(text)}`));
-                  else body.push(line(`${ind}${j ? "  " : `${accent("✓")} `}${accent(bold(text))}${j === lines.length - 1 ? muted(tag) : ""}`));
-                });
-              });
-            }
-            if (ans.closed) return;
-            if (!chosen.length && !r.note && card) body.push(line(muted(`${ind}  (left unanswered)`)));
-            else if (!chosen.length) {
-              // In your own words (older answers kept only the whole text).
-              if (p.options?.length && !card) body.push(line(""));
-              for (const l of paras(`${ind}${accent("✓")} You answered: ${r.note ?? ans.text ?? ""}`, inner - 4)) body.push(line(l));
-            } else if (r.note) {
-              if (!card) body.push(line(""));
-              for (const l of paras(muted(r.note), inner - 4 - ind.length)) body.push(line(ind + l));
-            }
-          });
-          if (ans.closed) {
-            if (parts.some((p) => p.options?.length)) body.push(line(""));
-            // Muted like the rest of the closed card, never red: a withdrawal isn't a denial.
-            for (const l of paras(closedLine(ans, a.name), inner - 4)) body.push(line(muted(l)));
-          } else if (card && ans.note) {
-            body.push(line(""));
-            for (const l of paras(muted(ans.note), inner - 4)) body.push(line(l));
-          }
-          t = this.pushExtras(m, body, bodyHits, w, t, line);
-          body.push("");
-          prev = m;
-          continue;
-        }
-        // Still open: what was asked, read-only, where it was asked. You answer it in the stack pinned above
-        // the message box, so it never scrolls away; once answered, this is where the answer shows.
-        for (const l of paras(`${yellow("?")} ${bold(title)}  ${muted(stamp(m.t))}`, inner - 4)) body.push(line(l));
-        if (!card && hq.body) for (const l of markdownLines(hq.body, inner - 4)) body.push(line(linkify(l, m.links)));
+        // Answered or withdrawn: each question and all its options, the ones you chose marked and the rest muted,
+        // so you can see what you picked from. Read-only: no clicks or number keys, so it never looks still open.
+        const ans = m.answer!;
+        for (const l of paras(`${muted("?")} ${muted(title)}  ${muted(stamp(m.t))}`, inner - 4)) body.push(line(l));
         parts.forEach((p, i) => {
+          const r = ans.closed ? {} : replyTo(ans, i);
+          const chosen = (r.choices ?? []).filter((n) => p.options?.[n - 1]);
           if (card) {
             body.push(line(""));
-            for (const l of paras(`${muted(`Q${i + 1}`)}  ${p.text}`, inner - 4)) body.push(line(l));
+            for (const l of paras(muted(`Q${i + 1}  ${p.text}`), inner - 4)) body.push(line(l));
           }
-          if (p.why) for (const l of paras(muted(p.why), inner - 4 - ind.length)) body.push(line(ind + l));
-          if (p.recommendation) for (const l of paras(`${bold("I'd suggest:")} ${p.recommendation}`, inner - 4 - ind.length)) body.push(line(ind + l));
           if (p.options?.length) {
             if (!card) body.push(line(""));
-            p.options.forEach((o, k) => body.push(line(muted(`${ind}${k + 1}  ${optionLabel(o)}`))));
+            p.options.forEach((o, k) => {
+              const n = k + 1;
+              const on = chosen.includes(n);
+              // The same "n  label" as an unanswered option, behind a two-column gutter for the ✓; long labels
+              // wrap under themselves so no line runs past the edge.
+              const lead = `${n}  `;
+              const tag = "  · your answer";
+              const lines = wrap(optionLabel(o), inner - 6 - ind.length - lead.length - (on ? tag.length : 0));
+              lines.forEach((l, j) => {
+                const text = (j ? " ".repeat(lead.length) : lead) + l;
+                if (!on) body.push(line(`${ind}  ${muted(text)}`));
+                else body.push(line(`${ind}${j ? "  " : `${accent("✓")} `}${accent(bold(text))}${j === lines.length - 1 ? muted(tag) : ""}`));
+              });
+            });
+          }
+          if (ans.closed) return;
+          if (!chosen.length && !r.note && card) body.push(line(muted(`${ind}  (left unanswered)`)));
+          else if (!chosen.length) {
+            // In your own words (older answers kept only the whole text).
+            if (p.options?.length && !card) body.push(line(""));
+            for (const l of paras(`${ind}${accent("✓")} You answered: ${r.note ?? ans.text ?? ""}`, inner - 4)) body.push(line(l));
+          } else if (r.note) {
+            if (!card) body.push(line(""));
+            for (const l of paras(muted(r.note), inner - 4 - ind.length)) body.push(line(ind + l));
           }
         });
-        body.push(line(""));
-        body.push(line(yellow(`↓ Waiting for your answer, pinned below${this.asking === m.id ? "" : " · Tab to answer"}`)));
+        if (ans.closed) {
+          if (parts.some((p) => p.options?.length)) body.push(line(""));
+          // Muted like the rest of the closed card, never red: a withdrawal isn't a denial.
+          for (const l of paras(closedLine(ans, a.name), inner - 4)) body.push(line(muted(l)));
+        } else if (card && ans.note) {
+          body.push(line(""));
+          for (const l of paras(muted(ans.note), inner - 4)) body.push(line(l));
+        }
         t = this.pushExtras(m, body, bodyHits, w, t, line);
         body.push("");
       } else if (m.kind === "agent-message") {
@@ -2643,12 +2725,11 @@ export class App implements Component {
         ...row("⇧ arrows", "select in the message, by word with ⌥ too; or drag, double-click a word, Ctrl+A twice for all"),
         ...row("Ctrl+C Ctrl+X", "copy or cut what's selected in the message; typing replaces it; Ctrl+Z undoes"),
         "",
-        muted("QUESTIONS (pinned above the message box)"),
-        ...row("Tab ⇧Tab", "go to the open questions, through a card's questions, and back to your message"),
-        ...row("↑ ↓", "on a question: the one above or below; below the newest is your message"),
+        muted("QUESTIONS (in the message box's place, one at a time)"),
         ...row("1–9, Enter", "pick its options (several, unless it takes one), or type your answer, then Enter"),
         ...row("0, Enter", "dismiss it"),
-        ...row("Esc", "back to your message; what you picked stays, for when you come back"),
+        ...row("Tab ⇧Tab", "next or previous question (a card's own first); past the last, your message"),
+        ...row("Esc", "write a message instead; what you picked stays, and Tab comes back to it"),
         ...row("drag a file", "attach it to your next message"),
         ...row("Ctrl+L", "step through links and files; Enter opens one"),
         "",
@@ -2824,10 +2905,9 @@ export class App implements Component {
       hints = [
         n && !this.typing() ? keyHint(n === 1 ? "1" : `1–${n}`, parts[at].single ? "choose" : "pick") : "",
         keyHint("enter", parts.length > 1 ? (last ? "send answers" : "next") : "answer"),
-        this.open.length > 1 ? keyHint("↑↓", "question") : "",
         // Tab past the last question is your message again, as Esc is: said once.
         (parts.length > 1 && !last) || this.open.at(-1) !== q ? keyHint("tab", parts.length > 1 && !last ? "next" : "next question") : "",
-        keyHint("esc", "back to message"),
+        keyHint("esc", "write a message"),
       ].filter(Boolean);
     } else if (this.typing() || this.pending.length) hints = [keyHint("enter", "send"), keyHint("⌥/⇧ enter", "new line"), keyHint("esc", "clear")];
     else hints = [this.open.length ? keyHint("tab", this.open.length === 1 ? "answer question" : `answer ${this.open.length} questions`) : "", keyHint("↑↓", "agents"), keyHint("→", "settings"), keyHint("⇧↑↓", "scroll"), this.targets().length ? keyHint("^L", "links") : "", keyHint("?", "keys")].filter(Boolean);
