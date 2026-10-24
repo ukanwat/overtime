@@ -26,6 +26,14 @@ the agent decides to keep:
 - Everything else (notes, data, decisions, scripts, archives) is organised by the agent, the way
   a senior keeps their own desk.
 
+**Claude keeps its session through compaction.** By default, Overtime asks Claude to use a 200,000-token
+auto-compaction window, capped at the model's own window. Claude reserves space within that window
+for summarising the conversation, then continues the same session from its summary. This limits how
+much history a long-lived agent carries into later cold-cache requests. An explicit inherited
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` keeps the person's policy instead.
+Compaction itself still reads the old history, so the first compaction of an already huge session
+can be expensive; the window is a trigger, not a hard cap on each request's size.
+
 **It learns, and you can see what it learned.** Besides what the agent saves itself, Overtime runs a
 short *reflect pass* for it while it's idle. Each pass reads the next part of what the agent did, oldest
 first, from where the last pass stopped, so every turn is read once: when enough has piled up, after its

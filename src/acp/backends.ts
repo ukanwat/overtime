@@ -86,7 +86,16 @@ export async function backendMissing(name: string): Promise<string | null> {
  * plugins in the person's own config add one.
  */
 export async function isolationEnv(backend: string, agentMeta: string): Promise<Record<string, string>> {
-  if (backend === "claude") return { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  if (backend === "claude") return {
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    // Native compaction keeps the session (and its summary) instead of resetting the agent.
+    // Bound cold-resume history on 1M models; Claude caps this window to smaller models
+    // and reserves room for its summary. Respect an explicit compaction policy in the
+    // inherited environment, including percentage-only policies.
+    ...(!process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW && !process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
+      ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" }
+      : {}),
+  };
   if (backend !== "codex") return {};
   const own = join(agentMeta, "codex-home");
   await mkdir(own, { recursive: true });

@@ -41,7 +41,7 @@ describe("provider memory is off", () => {
     expect(opts.settingSources).toEqual([]);
     expect(opts.disallowedTools).toEqual(CLAUDE_BUILTINS_OFF);
     expect((isolationMeta("claude", ["Bash"]) as any).claudeCode.options.disallowedTools).toEqual([...CLAUDE_BUILTINS_OFF, "Bash"]);
-    expect(await isolationEnv("claude", scratch())).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(await isolationEnv("claude", scratch())).toMatchObject({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
   });
 
   it("Codex gets memories off in the agent's own config, keeping what the file already says", async () => {
