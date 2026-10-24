@@ -1357,7 +1357,7 @@ export class App implements Component {
     const a = this.needAgent();
     if (!a) return;
     await this.c.call("set", { name: a.name, reflect: !on });
-    this.say(on ? `Reflect passes are off for ${a.name}.` : `Reflect passes are on for ${a.name}.`, "ok");
+    this.say(on ? `Dreams are off for ${a.name}.` : `Dreams are on for ${a.name}: once a day while it's idle, when enough has happened.`, "ok");
   }
 
   /** Auto-update is for all of Overtime, not one agent. */
@@ -1571,11 +1571,11 @@ export class App implements Component {
       },
       { label: "Memory", heading: true },
       {
-        label: "Reflect passes",
+        label: "Dreams",
         key: "reflect",
         // An older background process doesn't say: shown as the default.
         value: (d?.reflect ?? true) ? "on" : "off",
-        note: (d?.reflect ?? true) ? `on ${d?.reflectModel ?? "its own model"}, while it's idle (Enter: turn off)` : "its memory is kept only by its own turns (Enter: turn on)",
+        note: (d?.reflect ?? true) ? `once a day when idle, if it was busy (on ${d?.reflectModel ?? "its own model"}; Enter: turn off)` : "its memory is kept only by its own turns (Enter: turn on)",
         stay: true,
         run: () => this.toggleReflect(d?.reflect ?? true),
       },

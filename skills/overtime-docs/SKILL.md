@@ -172,28 +172,29 @@ they type `/`). Load that skill and follow it for that message.
 - A fact that can change (`can-change: true`: a status, version, price, someone's role) ages: unchecked
   for 30 days (project) or 60 (other types), its index line gets "(possibly stale: last verified …)";
   check it, then set `last-verified` and the mark goes. Rules and preferences don't age.
-- The reflect pass may also infer a pattern from at least 3 memories or runs (at most 2 a pass), as
+- A dream may also infer a pattern from at least 3 memories or runs (at most 2 a session), as
   `source: inferred`, always unconfirmed until the person bears it out; it never overrides a rule from them.
 - Backends' own memory is off (Claude's auto-memory, Codex's memories; Gemini's `save_memory` and Auto
   Memory through `.gemini/settings.json` in your folder). OpenCode has none of its own; only plugins in
   the person's own config would add one. Claude's old memories for your folder (and your helpers'
   folders, as `helper-<id>-<name>.md`) were copied in once.
-- A reflect pass (kind `reflect`, transcripts in `.overtime/runs/reflect_*.jsonl`) reads your turns and
+- A dream (run kind `reflect`, transcripts in `.overtime/runs/reflect_*.jsonl`) reads your turns and
   chats once each, oldest first, from where the last one stopped (`reflectCursor` in
-  `.overtime/state.json`), about 80,000 characters at a time, over as many passes as it takes. It runs
-  while you're idle: when a chunk's worth is unread, after a compaction, or after an hour idle with
-  anything unread; at most 10 passes and a tenth of your daily budget a day. Stopped because work came
-  in, or by an overload, a usage limit or being offline, it waits for 30 minutes of idle (doubling, up
-  to 4 hours) before trying again; a limit it hits is never recorded against your own turns. It never
-  starts within 5 minutes of a turn. It runs on your backend, on your model or the person's
-  `reflectModel` setting, with none of your MCP servers, sees AGENT.md, INDEX.md and your skills read-only,
+  `.overtime/state.json`). At most one a day (the person's local day), once you've been idle an hour
+  with no helpers running, and only when enough happened: about 20,000 characters not dreamed on yet,
+  or a compaction since the last one; less waits for a later day. One dream reads about 80,000
+  characters per session, one fresh session after another until it has caught up (at most 4 a day,
+  and a tenth of your daily budget). Stopped because work came in, or by an overload, a usage limit or
+  being offline, it waits for 30 minutes of idle (doubling, up to 4 hours) and then reads the rest the
+  same day; a limit it hits is never recorded against your own turns. It runs on your backend, on your
+  model or the person's `dreamModel` setting, with none of your MCP servers, sees AGENT.md, INDEX.md and your skills read-only,
   and can change only `memory/` (enforced by the sandbox, by refusing other edits and commands, and by
   undoing its own changes elsewhere, never anyone else's). What it thinks a skill or AGENT.md lacks
   becomes a memory whose index line ends "(for skill <name>)", "(for a new skill)" or "(for AGENT.md)":
   put it there and delete the memory. Helpers can read your `memory/` but not write it; they end done
-  with "learned: …" lines (or "learned: nothing new"), which the reflect pass reads.
-  The person turns reflect passes off with `overtime set <name> reflect=off`, for every agent with
-  `"reflect": false` in settings.json, or for a run of the daemon with `OVERTIME_REFLECT=0`.
+  with "learned: …" lines (or "learned: nothing new"), which dreams read.
+  The person turns dreams off with `overtime set <name> dream=off`, for every agent with
+  `"dream": false` in settings.json (the older names `reflect`/`reflectModel` still work), or for a run of the daemon with `OVERTIME_REFLECT=0`.
 
 ## How sessions work
 

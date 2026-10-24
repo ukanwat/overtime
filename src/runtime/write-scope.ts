@@ -7,7 +7,7 @@ import type { PermissionRequest } from "../acp/session.js";
 import { realPath, type WriteLayer } from "./sandbox.js";
 
 /**
- * A session that may write only in a few folders (a reflect pass: only the agent's memory/). Enforced
+ * A session that may write only in a few folders (a dream: only the agent's memory/). Enforced
  * three ways, so it holds on every backend and system:
  * 1. The operating system (writeLayers, through the sandbox): everything Overtime keeps and the person's
  *    files are read-only for the backend and all it starts, except those folders. Where there's no

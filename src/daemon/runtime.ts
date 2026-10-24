@@ -79,64 +79,83 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * The reflect pass: a short session that keeps an agent's memory/ current from what it did. It reads
- * the agent's turns and chats once each, oldest first, from a cursor (the last run it read), a chunk at
- * a time, over as many passes as it takes. One is due while the agent is idle and a chunk's worth is
- * unread, its session was compacted, or it has been idle a while with anything unread; at most
- * REFLECT_PASSES_PER_DAY a day and REFLECT_BUDGET_SHARE of its daily budget.
+ * The dream (internally "reflect"): short sessions that keep an agent's memory/ current from what it did.
+ * They read the agent's turns and chats once each, oldest first, from a cursor (the last run read), a
+ * chunk at a time. At most one dream a day (the person's local day), once the agent has been idle
+ * REFLECT_IDLE_MS and enough has happened: DREAM_MIN_CHARS of digest unread, or its session was
+ * compacted. Less than that waits for a later day. One dream reads on chunk after chunk until it has
+ * caught up, up to DREAM_MAX_CHUNKS a day and REFLECT_BUDGET_SHARE of its daily budget.
  */
 export const REFLECT_CHUNK_CHARS = 80_000;
 export const REFLECT_IDLE_MS = 3600_000;
+/** Below this much unread digest (and no compaction), nothing is dreamed on: it waits for a later day. */
+export const DREAM_MIN_CHARS = 20_000;
+/** At most this many chunks in a day's dream. */
+export const DREAM_MAX_CHUNKS = 4;
+/** Sessions started in a day, retries included: a guard so failures can't run on and on. */
 export const REFLECT_PASSES_PER_DAY = 10;
 export const REFLECT_BUDGET_SHARE = 0.1;
-/** Where an agent's first pass starts: this far back (older turns were seen by no pass, but they're old). */
+/** Where an agent's first dream starts: this far back (older turns were seen by none, but they're old). */
 export const REFLECT_BACKLOG_DAYS = 7;
-/** After a pass is stopped (the person wrote) or fails: this much idle time first, doubling for each in a row. */
+/** After a dream is stopped (the person wrote) or fails: this much idle time first, doubling for each in a row. */
 export const REFLECT_BACKOFF_MS = 30 * 60_000;
 const REFLECT_BACKOFF_MAX_MS = 4 * 3600_000;
-/** A part of its history that failed this many passes in a row is passed over, so it can't fail forever. */
+/** A part of its history that failed this many sessions in a row is passed over, so it can't fail forever. */
 const REFLECT_FAILS_BEFORE_SKIP = 3;
 const REFLECT_TIMEOUT_MS = 15 * 60_000;
-/** Claude Code tools a reflect pass doesn't get: it works with file tools only. */
+/** Claude Code tools a dream doesn't get: it works with file tools only. */
 const REFLECT_TOOLS_OFF = ["Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "NotebookEdit", "Monitor"];
 
 /**
- * Whether reflect passes run for an agent: its own `reflect` setting, else settings.json's (both kept
- * across restarts), on by default. OVERTIME_REFLECT=0 in the daemon's environment turns them off for all.
+ * Whether dreams run for an agent: its own `dream` setting (or the older `reflect`), else settings.json's
+ * (both kept across restarts), on by default. OVERTIME_REFLECT=0 in the daemon's environment turns them off for all.
  */
 export function reflectEnabled(eff: { reflect: boolean }, env: NodeJS.ProcessEnv = process.env): boolean {
   return env.OVERTIME_REFLECT !== "0" && eff.reflect;
 }
-/** How long an agent must have been idle before even a full chunk or a compaction starts a pass: the person may still be talking to it. */
-export const REFLECT_SETTLE_MS = process.env.OVERTIME_FAST_RETRY ? 0 : 5 * 60_000;
+/** How long an agent must have been idle before a dream starts (no wait in the fast test mode). */
+export const REFLECT_SETTLE_MS = process.env.OVERTIME_FAST_RETRY ? 0 : REFLECT_IDLE_MS;
 
-/** What a pass would read: unread turns, how long their digest is, and when the newest began. */
+/** What a dream would read: unread turns, how long their digest is, and when the newest began. */
 export type ReflectBacklog = { turns: number; chars: number; newest: Date | null };
-/** Today's reflecting so far, against the caps. */
-export type ReflectToday = { passes: number; usd: number; budgetUsd: number };
+/**
+ * Today's dreaming so far: sessions started, chunks read, whether today's dream has ended (caught up,
+ * at its caps), and spending against the budget share.
+ */
+export type ReflectToday = { passes: number; chunks?: number; done?: boolean; usd: number; budgetUsd: number };
+
+/** Today's record of dreaming (a new day starts from nothing). */
+export function dreamDay(s: AgentState, now: Date): { day: string; passes: number; chunks: number; done: boolean } {
+  const day = localDate(now);
+  const r = s.reflectDay?.day === day ? s.reflectDay : null;
+  return { day, passes: r?.passes ?? 0, chunks: r?.chunks ?? 0, done: r?.done ?? false };
+}
 
 /** A day as the person's clock has it (YYYY-MM-DD). */
 export function localDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Why a reflect pass is due for this agent now (it is idle), or null. */
-export function reflectDue(s: AgentState, backlog: ReflectBacklog, today: ReflectToday, now = Date.now(), settleMs = REFLECT_SETTLE_MS): string | null {
+/** Why a dream is due for this agent now (it is idle), or null. */
+export function reflectDue(s: AgentState, backlog: ReflectBacklog, today: ReflectToday, now = Date.now(), idleMs = REFLECT_SETTLE_MS): string | null {
   if (!backlog.turns) return null;
+  // One dream a day: once it has ended, the rest waits for tomorrow.
+  if (today.done || (today.chunks ?? 0) >= DREAM_MAX_CHUNKS) return null;
   if (today.passes >= REFLECT_PASSES_PER_DAY) return null;
   if (today.budgetUsd > 0 && today.usd >= today.budgetUsd * REFLECT_BUDGET_SHARE) return null;
   const lastWork = Math.max(backlog.newest?.getTime() ?? 0, s.lastRunAt ? Date.parse(s.lastRunAt) : 0);
   // Stopped or failed last time: not again until it has been idle a while, longer for each in a row, so
-  // a chatty day doesn't pay for one partial pass after another.
+  // a chatty day doesn't pay for one partial session after another.
   if (s.reflectStops) {
     const wait = Math.min(REFLECT_BACKOFF_MS * 2 ** (s.reflectStops - 1), REFLECT_BACKOFF_MAX_MS);
     if (now - Math.max(lastWork, s.reflectStoppedAt ? Date.parse(s.reflectStoppedAt) : 0) < wait) return null;
   }
-  const what = `${backlog.turns} turn${backlog.turns === 1 ? "" : "s"} not reflected yet`;
-  if (now - lastWork < settleMs) return null;
+  if (now - lastWork < idleMs) return null;
+  const what = `${backlog.turns} turn${backlog.turns === 1 ? "" : "s"} not dreamed on yet`;
+  // Today's dream was stopped partway: the rest of it, whatever is left.
+  if (today.chunks) return `finishing today's dream; ${what}`;
   if (s.compactedSinceReflect) return `its session was compacted; ${what}`;
-  if (backlog.chars >= REFLECT_CHUNK_CHARS) return what;
-  if (now - lastWork >= REFLECT_IDLE_MS) return `idle, ${what}`;
+  if (backlog.chars >= DREAM_MIN_CHARS) return what;
   return null;
 }
 
@@ -205,7 +224,7 @@ export class Runtime extends EventEmitter implements ToolHost {
   private boundaries = new Map<string, StepBoundary>();
   /** Agents whose running main turn was interrupted by the person: not a failure, it carries on next turn. */
   private interrupted = new Set<string>();
-  /** Each agent's running reflect pass: cancelled when its main session has work to do, and done once its session has stopped. */
+  /** Each agent's running dream: cancelled when its main session has work to do, and done once its session has stopped. */
   private reflecting = new Map<string, { ctl: AbortController; done: Promise<void> }>();
   /** Cancels a single helper. */
   private helperAborts = new Map<string, AbortController>();
@@ -412,7 +431,7 @@ export class Runtime extends EventEmitter implements ToolHost {
 
   wakeMain(agent: string, reason: string): void {
     if (this.stopping) return;
-    // Real work comes first: a reflect pass running now stops, and runs again another time.
+    // Real work comes first: a dream running now stops, and runs again another time.
     const reflecting = this.reflecting.get(agent);
     reflecting?.ctl.abort();
     if (this.mainRunning.has(agent)) {
@@ -589,12 +608,12 @@ export class Runtime extends EventEmitter implements ToolHost {
       await this.refreshNextWake(a.name);
       this.changed(a.name, "state");
     }
-    // Idle (asleep, no main turn, no helpers): time to reflect, if one is due.
+    // Idle (asleep, no main turn, no helpers): time to dream, if one is due.
     const trigger = a.state.status === "asleep" && hasIdentity(a) && !this.reflecting.has(a.name) && !(await store.helpers()).some((h) => h.status === "running") ? await this.reflectTrigger(a, now) : null;
     if (trigger) {
       const ctl = new AbortController();
       const done = this.reflect(a.name, trigger, ctl)
-        .catch((e) => this.log(`[${a.name}] reflect: ${e?.stack ?? e}`))
+        .catch((e) => this.log(`[${a.name}] dream: ${e?.stack ?? e}`))
         .finally(() => {
           if (this.reflecting.get(a.name)?.ctl === ctl) this.reflecting.delete(a.name);
         });
@@ -904,45 +923,83 @@ export class Runtime extends EventEmitter implements ToolHost {
     return cursor;
   }
 
-  /** Why a reflect pass is due for an idle agent now (see reflectDue), or null. */
+  /** Why a dream is due for an idle agent now (see reflectDue), or null. */
   private async reflectTrigger(a: Agent, now: Date): Promise<string | null> {
-    // Offline, a pass could only fail; turned off, it never starts (and no cursor is set meanwhile, so
+    // Offline, a dream could only fail; turned off, it never starts (and no cursor is set meanwhile, so
     // turning it on later starts from the last few days, not from whenever it was turned off).
     if (this.offlineSince) return null;
     const eff = await effectiveSettings(a);
     if (!reflectEnabled(eff)) return null;
     const backlog = await unreadVolume(a.name, await this.reflectCursor(a, now.getTime()), now.getTime());
     if (!backlog.turns) return null;
-    const day = localDate(now);
-    const passes = a.state.reflectDay?.day === day ? a.state.reflectDay.passes : 0;
+    const { passes, chunks, done } = dreamDay(a.state, now);
     const usd = (await usageToday(a.name, now, "reflect")).usd;
-    return reflectDue(a.state, backlog, { passes, usd, budgetUsd: eff.dailyBudgetUsd }, now.getTime());
+    return reflectDue(a.state, backlog, { passes, chunks, done, usd, budgetUsd: eff.dailyBudgetUsd }, now.getTime());
   }
 
   /**
-   * A reflect pass: a short session, in the agent's folder, that reads the next part of what it did
+   * A dream: one chunk session after another (see reflectChunk), each a fresh short session reading on
+   * from the cursor, until it has caught up, read DREAM_MAX_CHUNKS today, or spent its share of the
+   * budget. The whole run is the day's one dream. Stopped for real work or failed partway, the rest
+   * can still be read later the same day.
+   */
+  private async reflect(agentName: string, trigger: string, ctl: AbortController): Promise<void> {
+    // It counts toward the day it started, even if it runs past midnight.
+    const started = new Date();
+    let read = 0;
+    let changed = false;
+    let said = "";
+    for (let part = 1; ; part++) {
+      const r = await this.reflectChunk(agentName, part === 1 ? trigger : `${trigger}; part ${part}`, ctl, started);
+      if (r.status === "read") {
+        read++;
+        changed ||= r.changed;
+        if (r.changed && r.said) said = r.said;
+      }
+      if (this.stopping) return;
+      if (r.status !== "read" && r.status !== "empty") break;
+      // Today's dream has ended once it's caught up or at its caps; until then it reads on.
+      const now = new Date();
+      const agent = await loadAgent(agentName);
+      const today = dreamDay(agent.state, started);
+      const budget = (await effectiveSettings(agent)).dailyBudgetUsd;
+      const caughtUp = r.status === "empty" || !(await unreadVolume(agentName, agent.state.reflectCursor ?? null, now.getTime())).turns;
+      const capped = today.chunks >= DREAM_MAX_CHUNKS || today.passes >= REFLECT_PASSES_PER_DAY || (budget > 0 && (await usageToday(agentName, started, "reflect")).usd >= budget * REFLECT_BUDGET_SHARE);
+      if (today.chunks && (caughtUp || capped)) {
+        await updateState(agentName, { reflectDay: { ...today, done: true } });
+        break;
+      }
+      if (caughtUp || capped || ctl.signal.aborted) break;
+    }
+    if (!read) return;
+    await this.store(agentName).addReport(`Dream${read > 1 ? ` (${read} parts)` : ""}: ${changed ? `updated its memory${said ? `: ${said}` : ""}` : "nothing to change"}.`);
+    this.changed(agentName, "state");
+  }
+
+  /**
+   * One session of a dream: a short session, in the agent's folder, that reads the next part of what it did
    * (from its cursor, oldest first, a chunk at a time) and makes small edits to memory/, each citing the
    * runs it comes from. It may change nothing else (see runtime/write-scope.ts): it sees AGENT.md,
    * INDEX.md and the skills only to compare against, and what it thinks they lack becomes a memory.
    * It runs on the agent's backend, on its reflectModel (default: its model). It counts toward the
    * agent's budget, waits while it's paused or over a limit, and posts nothing to the person: one quiet
    * line in its activity, and a commit in its folder's history. A usage limit it runs into is never
-   * recorded against the agent's real work: the pass just ends and is tried again later.
+   * recorded against the agent's real work: the session just ends and is tried again later.
    */
-  private async reflect(agentName: string, trigger: string, ctl: AbortController): Promise<void> {
+  private async reflectChunk(agentName: string, trigger: string, ctl: AbortController, started = new Date()): Promise<{ status: "skipped" | "empty" | "stopped" | "failed" } | { status: "read"; changed: boolean; said: string }> {
     const agent = await loadAgent(agentName);
-    if (agent.state.status !== "asleep" || (await this.blocked(agentName)) || limitHold(agent.state.limitHits)) return;
+    if (ctl.signal.aborted || agent.state.status !== "asleep" || (await this.blocked(agentName)) || limitHold(agent.state.limitHits)) return { status: "skipped" };
     const eff = await effectiveSettings(agent);
-    if (!reflectEnabled(eff)) return;
+    if (!reflectEnabled(eff)) return { status: "skipped" };
     const cursor = await this.reflectCursor(agent);
     const chunk = await unreadChunk(agentName, cursor, REFLECT_CHUNK_CHARS);
     if (!chunk.turns.length) {
       // Nothing to read but empty logs: the cursor moves past them.
       if (chunk.last && chunk.last !== cursor) await updateState(agentName, { reflectCursor: chunk.last });
-      return;
+      return { status: "empty" };
     }
-    const day = localDate(new Date());
-    await updateState(agentName, { reflectDay: { day, passes: (agent.state.reflectDay?.day === day ? agent.state.reflectDay.passes : 0) + 1 } });
+    const today = dreamDay(agent.state, started);
+    await updateState(agentName, { reflectDay: { ...today, passes: today.passes + 1 } });
     const memDir = join(agent.dir, "memory");
     await mkdir(memDir, { recursive: true });
     const files = (await readdir(memDir).catch(() => [] as string[])).filter((f) => f.endsWith(".md") && f !== "MEMORY.md");
@@ -955,7 +1012,7 @@ export class Runtime extends EventEmitter implements ToolHost {
       `# memory/MEMORY.md now\n\n${agent.memory.trim() ? memoryText(agent.memory) : "(empty)"}${memoryOverCap(agent.memory)}`,
       `# Files in memory/\n\n${files.join("\n") || "(none)"}`,
       `# Lines its helpers marked "learned:"\n\n${chunk.learned.join("\n") || "(none in these turns)"}`,
-      `# What ${agentName} did, ${first} to ${last} UTC (${chunk.turns.length} turns${chunk.left ? `; ${chunk.left} later ones come in the next pass` : ""})\n\n${chunk.text}`,
+      `# What ${agentName} did, ${first} to ${last} UTC (${chunk.turns.length} turns${chunk.left ? `; ${chunk.left} later ones come in the next part` : ""})\n\n${chunk.text}`,
     ].join("\n\n---\n\n");
     const { ctx, mcp } = this.tools.open({ agent: agentName, kind: "reflect", depth: 0 });
     const runId = newId("reflect");
@@ -972,7 +1029,7 @@ export class Runtime extends EventEmitter implements ToolHost {
         model: eff.reflectModel,
         // Housekeeping: a limit it hits says nothing Overtime should act on for the agent's own turns.
         recordLimits: false,
-        reason: `a reflect pass (${trigger})`,
+        reason: `a dream (${trigger})`,
         text,
         preamble: reflectInstructions(agentName, agent.dir),
         cwd: agent.dir,
@@ -996,13 +1053,13 @@ export class Runtime extends EventEmitter implements ToolHost {
       // Offline, a passing provider problem, a usage limit or a backend not signed in: nothing wrong with these turns, so it
       // only waits, and never counts toward passing them over.
       transient = e instanceof UsageLimitError || isTransient(e) || classify(e) === "signin" || !!this.offlineSince;
-      if (!(ctl.signal.aborted && !this.stopping)) this.log(`[${agentName}] reflect pass ${transient ? "couldn't run now (tried again later)" : "failed"}: ${String(e?.message ?? e).split("\n")[0]}`);
+      if (!(ctl.signal.aborted && !this.stopping)) this.log(`[${agentName}] dream ${transient ? "couldn't run now (tried again later)" : "failed"}: ${String(e?.message ?? e).split("\n")[0]}`);
     } finally {
       this.tools.close(ctx.token);
     }
-    if (this.stopping) return;
-    // Patterns it inferred are held to their bounds, whether the pass finished or not.
-    for (const r of await boundInferred(agent.dir, filesBefore).catch(() => [])) this.log(`[${agentName}] reflect pass inferred a pattern in ${r.file} with ${r.why}; removed it`);
+    if (this.stopping) return { status: "stopped" };
+    // Patterns it inferred are held to their bounds, whether the session finished or not.
+    for (const r of await boundInferred(agent.dir, filesBefore).catch(() => [])) this.log(`[${agentName}] dream inferred a pattern in ${r.file} with ${r.why}; removed it`);
     await markStale(agent.dir).catch(() => 0);
     const now = new Date().toISOString();
     const st = (await loadAgent(agentName)).state;
@@ -1013,16 +1070,16 @@ export class Runtime extends EventEmitter implements ToolHost {
       const failures = stopped || transient ? st.reflectFailures ?? 0 : (st.reflectFailures ?? 0) + 1;
       const skip = failures >= REFLECT_FAILS_BEFORE_SKIP;
       await updateState(agentName, { reflectStops: (st.reflectStops ?? 0) + 1, reflectStoppedAt: now, reflectFailures: skip ? 0 : failures, ...(skip ? { reflectCursor: chunk.last } : {}) });
-      if (stopped) this.log(`[${agentName}] reflect pass stopped: its main session has work`);
-      if (skip) this.log(`[${agentName}] reflect pass failed ${failures} times on its turns ${first} to ${last} UTC; passed over them`);
-      return;
+      if (stopped) this.log(`[${agentName}] dream stopped: its main session has work`);
+      if (skip) this.log(`[${agentName}] dream failed ${failures} times on its turns ${first} to ${last} UTC; passed over them`);
+      return { status: stopped ? "stopped" : "failed" };
     }
-    await updateState(agentName, { reflectCursor: chunk.last, lastReflectAt: now, turnsSinceReflect: 0, compactedSinceReflect: false, reflectStops: 0, reflectStoppedAt: null, reflectFailures: 0 });
+    const day = dreamDay(st, started);
+    await updateState(agentName, { reflectDay: { ...day, chunks: day.chunks + 1 }, reflectCursor: chunk.last, lastReflectAt: now, turnsSinceReflect: 0, compactedSinceReflect: false, reflectStops: 0, reflectStoppedAt: null, reflectFailures: 0 });
     const said = reply.trim().split("\n").filter(Boolean).at(-1) ?? "";
     const changed = (await memoryFingerprint(agent.dir)) !== before;
-    this.log(`[${agentName}] reflect pass over its turns ${first} to ${last} UTC (${trigger}): ${changed ? said.slice(0, 300) || "changed its memory" : "nothing to change"}`);
-    await this.store(agentName).addReport(`Reflect pass: ${changed ? `updated its memory${said ? `: ${said.slice(0, 300)}` : ""}` : "nothing to change"}.`);
-    this.changed(agentName, "state");
+    this.log(`[${agentName}] dream over its turns ${first} to ${last} UTC (${trigger}): ${changed ? said.slice(0, 300) || "changed its memory" : "nothing to change"}`);
+    return { status: "read", changed, said: said.slice(0, 300) };
   }
 
   /** The backend wouldn't use the chosen model. Say so once per model, in the agent's list of threads. */
@@ -2055,11 +2112,21 @@ export class Runtime extends EventEmitter implements ToolHost {
     // A new backend means the old model name may not exist there: clear it unless one was given.
     // Public is the default, so only private is written down.
     const visibility = patch.visibility === undefined ? undefined : patch.visibility === "private" ? "private" : null;
-    // Reflecting is on unless turned off, so only off is written down (null: back to the global setting).
-    const reflect = patch.reflect === undefined ? undefined : patch.reflect === false ? false : null;
-    // A model belongs to its backend: a new backend clears the reflect model too, unless one was given.
-    const reflectModel = patch.backend && patch.reflectModel === undefined ? null : patch.reflectModel === "default" ? null : patch.reflectModel;
-    await setSettings(name, { ...patch, visibility, reflect, reflectModel, model: patch.backend && patch.model === undefined ? null : patch.model });
+    // Dreaming is on unless turned off, so only off is written down (null: back to the global setting).
+    const dream = patch.reflect === undefined ? undefined : patch.reflect === false ? false : null;
+    // A model belongs to its backend: a new backend clears the dream model too, unless one was given.
+    const dreamModel = patch.backend && patch.reflectModel === undefined ? null : patch.reflectModel === "default" ? null : patch.reflectModel;
+    // Written as dream and dreamModel; the older reflect names go once either is set.
+    const { reflect: _r, reflectModel: _m, ...rest } = patch;
+    await setSettings(name, {
+      ...rest,
+      visibility,
+      dream,
+      dreamModel,
+      ...(dream !== undefined ? { reflect: null } : {}),
+      ...(dreamModel !== undefined ? { reflectModel: null } : {}),
+      model: patch.backend && patch.model === undefined ? null : patch.model,
+    });
     this.log(`[${name}] settings changed: ${JSON.stringify(patch)}`);
     // Watches run under the protection they started with: restart them so a change applies to them too.
     if (patch.protect !== undefined || patch.workspace !== undefined) {

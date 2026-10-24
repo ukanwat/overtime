@@ -15,7 +15,7 @@ import { answer } from "./permissions.js";
 import { clearLimit, confirmLimit, recordTurnUsage, rejectedLimits, warnedLimits, writeLimit, type TurnUsage } from "./usage.js";
 import { classify } from "./errors.js";
 
-/** reflect: a short session Overtime runs now and then to keep an agent's memory/ current. */
+/** reflect: a dream, a short session Overtime runs at most once a day to keep an agent's memory/ current. */
 export type SessionKind = "main" | "chat" | "helper" | "reflect";
 
 export interface TurnOptions {
@@ -48,7 +48,7 @@ export interface TurnOptions {
   /** Claude Code tools this session doesn't get, on top of the ones no Overtime session gets. */
   disallowedTools?: string[];
   /**
-   * The only folders this session may change (a reflect pass: memory/). Everything else stays as it was,
+   * The only folders this session may change (a dream: memory/). Everything else stays as it was,
    * on every backend: see runtime/write-scope.ts.
    */
   writable?: string[];
@@ -56,7 +56,7 @@ export interface TurnOptions {
   agentServers?: boolean;
   /**
    * Whether a usage limit this turn runs into is recorded for its backend and model (pausing every agent
-   * on it). Off for background housekeeping (a reflect pass): its limit just ends the turn.
+   * on it). Off for background housekeeping (a dream): its limit just ends the turn.
    */
   recordLimits?: boolean;
   /** Live view of everything the agent does in this turn. */

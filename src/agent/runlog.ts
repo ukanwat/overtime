@@ -6,7 +6,7 @@ import { readJson } from "../fsutil.js";
 /**
  * What an agent did, read back from Overtime's own record of each of its turns (runs/<id>.jsonl): what
  * it was told, the steps it took (with the command, file or message of each) and what it said. Used by
- * the reflect pass, which reads every turn once, oldest first, and by a helper started with_context.
+ * dreams, which read every turn once, oldest first, and by a helper started with_context.
  * The agent's main turns and its chats with the person both count: corrections happen in either.
  */
 
@@ -264,7 +264,7 @@ export function learnedLines(text: string): { helper: string; text: string }[] {
   return out;
 }
 
-/** A turn as the reflect pass (or a helper with context) reads it. */
+/** A turn as a dream (or a helper with context) reads it. */
 export function renderTurn(t: TurnRecord, opts: { ids?: boolean } = {}): string {
   const d = t.at.toISOString();
   const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters)` : s);
@@ -285,7 +285,7 @@ const STILL_GOING_MS = 3600_000;
 /**
  * The turns after `cursor` (a run id; null: from the start), oldest first, until about maxChars of
  * digest. Always at least one turn when there is one. It stops before a run that may still be going, so
- * nothing is passed over. `last` is the id to move the cursor to once these are reflected.
+ * nothing is passed over. `last` is the id to move the cursor to once these are dreamed on.
  */
 export async function unreadChunk(agentName: string, cursor: string | null, maxChars: number, now = Date.now()): Promise<{ text: string; learned: string[]; turns: TurnRecord[]; last: string | null; left: number }> {
   const ids = await runsAfter(agentName, cursor);
@@ -315,7 +315,7 @@ export async function unreadChunk(agentName: string, cursor: string | null, maxC
   return { text: parts.join("\n\n"), learned, turns, last, left: ids.length - n };
 }
 
-/** How much hasn't been reflected yet: turns and characters of digest, and when the newest of them started. */
+/** How much hasn't been dreamed on yet: turns and characters of digest, and when the newest of them started. */
 export async function unreadVolume(agentName: string, cursor: string | null, now = Date.now()): Promise<{ turns: number; chars: number; newest: Date | null }> {
   let turns = 0;
   let chars = 0;

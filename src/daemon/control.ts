@@ -252,7 +252,7 @@ export class ControlServer {
         protectOwn: a.settings.protect ?? [],
         visibility: a.settings.visibility ?? "public",
         reflect: reflectEnabled(eff),
-        reflectModel: a.settings.reflectModel ?? null,
+        reflectModel: a.settings.dreamModel ?? a.settings.reflectModel ?? null,
         spentUsd: today.usd,
         costReported: today.costReported,
         tokensToday: today.tokens,
@@ -435,7 +435,7 @@ export class ControlServer {
 }
 
 /** Settings as sent by the app or the CLI (for `set`, and `new` with settings chosen up front). */
-function settingsPatch({ backend, model, dailyBudgetUsd, dailyTokenBudget, workspace, protect, visibility, reflect, reflectModel }: Record<string, any>): SettingsPatch {
+function settingsPatch({ backend, model, dailyBudgetUsd, dailyTokenBudget, workspace, protect, visibility, dream, dreamModel, reflect = dream, reflectModel = dreamModel }: Record<string, any>): SettingsPatch {
   return {
     backend: backend || undefined,
     model,

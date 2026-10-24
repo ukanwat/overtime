@@ -239,12 +239,13 @@ const SETTINGS: Record<string, (v: string) => [string, unknown]> = {
     if (!/^(public|private)$/.test(v)) fail(`"${v}" isn't a visibility.`, "visibility=public (other agents see it and can message it) or visibility=private");
     return ["visibility", v];
   },
-  reflect: (v) => {
+  // Sent under the older names, which every daemon knows.
+  dream: (v) => {
     if (/^(on|true|yes)$/i.test(v)) return ["reflect", true];
     if (/^(off|false|no)$/i.test(v)) return ["reflect", false];
-    fail(`"${v}" isn't on or off.`, "reflect=on (reflect passes keep its memory current) or reflect=off");
+    fail(`"${v}" isn't on or off.`, "dream=on (once a day while it's idle, dreams keep its memory current) or dream=off");
   },
-  reflectModel: (v) => ["reflectModel", v === "" || v === "default" ? null : v],
+  dreamModel: (v) => ["reflectModel", v === "" || v === "default" ? null : v],
   protect: (v) => {
     if (v === "" || /^(none|nothing)$/i.test(v)) return ["protect", null];
     const list = v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x === "~" || x.startsWith("~/") ? homedir() + x.slice(1) : x));
@@ -254,7 +255,7 @@ const SETTINGS: Record<string, (v: string) => [string, unknown]> = {
   },
 };
 /** The stored names work too. */
-const SETTING_ALIASES: Record<string, string> = { dailyBudgetUsd: "budget", dailyTokenBudget: "tokens" };
+const SETTING_ALIASES: Record<string, string> = { dailyBudgetUsd: "budget", dailyTokenBudget: "tokens", reflect: "dream", reflectModel: "dreamModel" };
 
 /** key=value arguments, with friendly names for the settings people change most. */
 function parseSettings(args: string[]): Record<string, unknown> {
@@ -475,7 +476,7 @@ async function main() {
         row("tokens", s.dailyTokenBudget ? `${s.dailyTokenBudget.toLocaleString()} a day` : "no limit", s.tokensReported === false ? "usage unavailable today" : `${s.tokensToday.toLocaleString()} used today`);
         row("workspace", s.workspace, s.workspaceIsDefault ? "its own folder" : "");
         row("visibility", s.visibility, s.visibility === "public" ? "other agents see it and can message it" : "hidden from other agents");
-        row("reflect", s.reflect ? "on" : "off", s.reflect ? `passes run on ${s.reflectModel ?? "its own model"}` : "no reflect passes");
+        row("dream", s.reflect ? "on" : "off", s.reflect ? `once a day while it's idle, on ${s.reflectModel ?? "its own model"}` : "no dreams");
         row("protected", s.protect?.length ? s.protect.join(", ") : "nothing", s.protect?.length ? "read-only for it" : "it can write anywhere you can");
         print();
         print(gray("Change with: ") + cmdText(`overtime set ${name} budget=20 model=… workspace=~/code/…`));
@@ -501,8 +502,8 @@ async function main() {
         const name = need(rest[0], "overtime set <name> [backend=…] [model=…] [budget=…]");
         const changes = parseSettings(rest.slice(1));
         await call("set", { name, ...changes }, 120_000); // checking a model name may start the backend
-        const label: Record<string, string> = { dailyBudgetUsd: "budget", dailyTokenBudget: "tokens" };
-        const said = Object.entries(changes).map(([k, v]) => `${label[k] ?? k} ${bold(v === null ? (k === "dailyTokenBudget" ? "no limit" : "default") : k === "dailyBudgetUsd" ? `$${v}/day` : k === "dailyTokenBudget" ? `${Number(v).toLocaleString()} a day` : Array.isArray(v) ? v.join(", ") : String(v))}`);
+        const label: Record<string, string> = { dailyBudgetUsd: "budget", dailyTokenBudget: "tokens", reflect: "dreams", reflectModel: "dreamModel" };
+        const said = Object.entries(changes).map(([k, v]) => `${label[k] ?? k} ${bold(v === null ? (k === "dailyTokenBudget" ? "no limit" : "default") : k === "dailyBudgetUsd" ? `$${v}/day` : k === "dailyTokenBudget" ? `${Number(v).toLocaleString()} a day` : k === "reflect" ? (v ? "on" : "off") : Array.isArray(v) ? v.join(", ") : String(v))}`);
         ok(`${bold(name)}: ${said.join(", ")}. ${gray("Applies from its next session.")}`);
         break;
       }

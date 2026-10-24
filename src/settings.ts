@@ -30,7 +30,9 @@ export interface Settings {
    * Empty by default: agents have full access unless you protect something here (e.g. "~/Documents").
    */
   protect: string[];
-  /** false: no reflect passes for any agent unless its own settings turn them on (default on). */
+  /** false: no dreams for any agent unless its own settings turn them on (default on). */
+  dream?: boolean;
+  /** The older name for dream, still read (dream wins). */
   reflect?: boolean;
   /** Whether Overtime updates itself when a new version is out (see daemon/update.ts). On by default. */
   autoUpdate: boolean;

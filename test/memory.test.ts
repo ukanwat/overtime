@@ -13,8 +13,8 @@ settings.customBackends.gemini = settings.customBackends.fake;
 writeFileSync(settingsFile, JSON.stringify(settings));
 // Claude's own memories live under its config folder: a scratch one here, never the person's.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "overtime-claude-"));
-const { Runtime, reflectDue, reflectEnabled, REFLECT_CHUNK_CHARS, REFLECT_IDLE_MS, REFLECT_PASSES_PER_DAY, REFLECT_BACKOFF_MS } = await import("../src/daemon/runtime.js");
-const { loadAgent, setSettings, updateState } = await import("../src/agent/agent.js");
+const { Runtime, reflectDue, reflectEnabled, dreamDay, localDate, REFLECT_CHUNK_CHARS, REFLECT_IDLE_MS, REFLECT_PASSES_PER_DAY, REFLECT_BACKOFF_MS, DREAM_MIN_CHARS, DREAM_MAX_CHUNKS } = await import("../src/daemon/runtime.js");
+const { loadAgent, setSettings, updateState, effectiveSettings } = await import("../src/agent/agent.js");
 const { paths } = await import("../src/paths.js");
 const { isolationMeta, CLAUDE_BUILTINS_OFF } = await import("../src/acp/session.js");
 const { isolationEnv, codexMemoriesOff, geminiMemoryOff } = await import("../src/acp/backends.js");
@@ -120,51 +120,66 @@ describe("the index and its cap", () => {
   });
 });
 
-describe("when a reflect pass is due", () => {
+describe("when a dream is due", () => {
   const base = { formatVersion: 1, status: "asleep", activity: "", nextWake: null, mainSessionId: null, mainSessionBackend: null, createdAt: "", lastRunAt: null, lastError: null } as any;
   const now = Date.parse("2026-10-17T12:00:00Z");
   const ago = (ms: number) => new Date(now - ms);
   const today = { passes: 0, usd: 0, budgetUsd: 100 };
-  const some = { turns: 3, chars: 5_000, newest: ago(10 * 60_000) };
-  it("by how much is unread, a compaction, or idle time; never with nothing unread", () => {
-    expect(reflectDue(base, { turns: 0, chars: 0, newest: null }, today, now)).toBeNull();
-    // A little, just now: it waits.
-    expect(reflectDue(base, some, today, now)).toBeNull();
-    // A chunk's worth: now, however recent.
-    expect(reflectDue(base, { turns: 40, chars: REFLECT_CHUNK_CHARS, newest: ago(60_000) }, today, now)).toBe("40 turns not reflected yet");
-    // Compacted: now.
-    expect(reflectDue({ ...base, compactedSinceReflect: true }, some, today, now)).toBe("its session was compacted; 3 turns not reflected yet");
-    // A little, but idle a while: now.
-    expect(reflectDue(base, { ...some, newest: ago(REFLECT_IDLE_MS) }, today, now)).toBe("idle, 3 turns not reflected yet");
-    expect(reflectDue({ ...base, lastRunAt: ago(60_000).toISOString() }, { ...some, newest: ago(REFLECT_IDLE_MS) }, today, now)).toBeNull();
+  const idle = REFLECT_IDLE_MS;
+  const enough = { turns: 12, chars: DREAM_MIN_CHARS, newest: ago(idle) };
+  const little = { turns: 3, chars: DREAM_MIN_CHARS - 1, newest: ago(6 * 3600_000) };
+  it("only once it has been idle an hour and enough happened: enough unread, or a compaction; never with nothing unread", () => {
+    expect(reflectDue(base, { turns: 0, chars: 0, newest: null }, today, now, idle)).toBeNull();
+    expect(reflectDue({ ...base, compactedSinceReflect: true }, { turns: 0, chars: 0, newest: null }, today, now, idle)).toBeNull();
+    expect(reflectDue(base, enough, today, now, idle)).toBe("12 turns not dreamed on yet");
+    // Enough, but it was working a moment ago (even a full chunk's worth): it waits.
+    expect(reflectDue(base, { ...enough, chars: REFLECT_CHUNK_CHARS * 3, newest: ago(idle - 60_000) }, today, now, idle)).toBeNull();
+    expect(reflectDue({ ...base, lastRunAt: ago(60_000).toISOString() }, enough, today, now, idle)).toBeNull();
+    // Below the threshold: nothing, however long it has been idle.
+    expect(reflectDue(base, little, today, now, idle)).toBeNull();
+    // Compacted: a little is enough, once idle.
+    expect(reflectDue({ ...base, compactedSinceReflect: true }, little, today, now, idle)).toBe("its session was compacted; 3 turns not dreamed on yet");
+    expect(reflectDue({ ...base, compactedSinceReflect: true }, { ...little, newest: ago(5 * 60_000) }, today, now, idle)).toBeNull();
   });
 
-  it("at most so many passes, and so much of the budget, a day", () => {
-    const big = { turns: 40, chars: REFLECT_CHUNK_CHARS * 3, newest: ago(60_000) };
-    expect(reflectDue(base, big, { ...today, passes: REFLECT_PASSES_PER_DAY - 1 }, now)).toBeTruthy();
-    expect(reflectDue(base, big, { ...today, passes: REFLECT_PASSES_PER_DAY }, now)).toBeNull();
-    expect(reflectDue(base, big, { ...today, usd: 9.99 }, now)).toBeTruthy();
-    expect(reflectDue(base, big, { ...today, usd: 10 }, now)).toBeNull();
+  it("at most one a day: none once today's dream has ended or read its chunks, but a stopped one finishes the same day", () => {
+    expect(reflectDue(base, enough, { ...today, passes: 1, chunks: 1, done: true }, now, idle)).toBeNull();
+    expect(reflectDue({ ...base, compactedSinceReflect: true }, enough, { ...today, passes: 4, chunks: DREAM_MAX_CHUNKS, done: false }, now, idle)).toBeNull();
+    // Stopped after reading part of it: the rest is read later today, even if what's left is small.
+    expect(reflectDue(base, little, { ...today, passes: 2, chunks: 1 }, now, idle)).toBe("finishing today's dream; 3 turns not dreamed on yet");
+    // Stopped before reading anything: today's dream hasn't happened yet.
+    expect(reflectDue(base, enough, { ...today, passes: 1, chunks: 0 }, now, idle)).toBe("12 turns not dreamed on yet");
   });
 
-  it("after a pass was stopped or failed, only once it has been idle a while, longer each time in a row", () => {
+  it("at most so many sessions, and so much of the budget, a day", () => {
+    const big = { turns: 40, chars: REFLECT_CHUNK_CHARS * 3, newest: ago(idle) };
+    expect(reflectDue(base, big, { ...today, passes: REFLECT_PASSES_PER_DAY - 1 }, now, idle)).toBeTruthy();
+    expect(reflectDue(base, big, { ...today, passes: REFLECT_PASSES_PER_DAY }, now, idle)).toBeNull();
+    expect(reflectDue(base, big, { ...today, usd: 9.99 }, now, idle)).toBeTruthy();
+    expect(reflectDue(base, big, { ...today, usd: 10 }, now, idle)).toBeNull();
+  });
+
+  it("after one was stopped or failed, only once it has been idle a while, longer each time in a row", () => {
     const big = { turns: 40, chars: REFLECT_CHUNK_CHARS * 3, newest: ago(6 * 3600_000) };
     const stopped = (n: number, at: number) => ({ ...base, reflectStops: n, reflectStoppedAt: ago(at).toISOString() });
-    expect(reflectDue(stopped(1, REFLECT_BACKOFF_MS - 60_000), big, today, now)).toBeNull();
-    expect(reflectDue(stopped(1, REFLECT_BACKOFF_MS), big, today, now)).toBeTruthy();
+    expect(reflectDue(stopped(1, REFLECT_BACKOFF_MS - 60_000), big, today, now, idle)).toBeNull();
+    expect(reflectDue(stopped(1, REFLECT_BACKOFF_MS), big, today, now, idle)).toBeTruthy();
     // The person kept writing: idle counts from their last turn, not from the stop.
-    expect(reflectDue({ ...stopped(1, 3600_000), lastRunAt: ago(5 * 60_000).toISOString() }, big, today, now)).toBeNull();
-    expect(reflectDue(stopped(2, REFLECT_BACKOFF_MS), big, today, now)).toBeNull();
-    expect(reflectDue(stopped(2, 2 * REFLECT_BACKOFF_MS), big, today, now)).toBeTruthy();
+    expect(reflectDue({ ...stopped(1, 3600_000), lastRunAt: ago(5 * 60_000).toISOString() }, big, today, now, idle)).toBeNull();
+    expect(reflectDue(stopped(2, REFLECT_BACKOFF_MS), big, today, now, idle)).toBeNull();
+    expect(reflectDue(stopped(2, 2 * REFLECT_BACKOFF_MS), big, today, now, idle)).toBeTruthy();
     // Never more than 4 hours.
-    expect(reflectDue(stopped(9, 4 * 3600_000), big, today, now)).toBeTruthy();
+    expect(reflectDue(stopped(9, 4 * 3600_000), big, today, now, idle)).toBeTruthy();
   });
 
-  it("not while the person may still be talking to it: even a full chunk or a compaction waits for a few minutes of idle", () => {
-    const fresh = { turns: 40, chars: REFLECT_CHUNK_CHARS * 3, newest: ago(60_000) };
-    expect(reflectDue(base, fresh, today, now, 5 * 60_000)).toBeNull();
-    expect(reflectDue({ ...base, compactedSinceReflect: true }, fresh, today, now, 5 * 60_000)).toBeNull();
-    expect(reflectDue(base, { ...fresh, newest: ago(5 * 60_000) }, today, now, 5 * 60_000)).toBe("40 turns not reflected yet");
+  it("counts today by the person's local day: yesterday's dream doesn't use up today", () => {
+    const at = new Date(2026, 9, 17, 23, 59);
+    const next = new Date(2026, 9, 18, 0, 1);
+    const s = { ...base, reflectDay: { day: localDate(at), passes: 3, chunks: 2, done: true } };
+    expect(dreamDay(s, at)).toEqual({ day: "2026-10-17", passes: 3, chunks: 2, done: true });
+    expect(dreamDay(s, next)).toEqual({ day: "2026-10-18", passes: 0, chunks: 0, done: false });
+    // An older record, before dreams kept chunks: today's dream hasn't happened.
+    expect(dreamDay({ ...base, reflectDay: { day: "2026-10-18", passes: 4 } }, next)).toEqual({ day: "2026-10-18", passes: 4, chunks: 0, done: false });
   });
 
   it("on by default; off by the agent's setting or the global one (kept across restarts), or OVERTIME_REFLECT=0", () => {
@@ -224,7 +239,7 @@ describe("memory in a running agent", () => {
     expect(existsSync(join(dir, ".gitignore"))).toBe(false);
   });
 
-  it("runs a reflect pass only when due and idle: it may change memory/ alone, sees its rules and skills, reads on from a cursor, quietly", async () => {
+  it("dreams only when due and idle: it may change memory/ alone, sees its rules and skills, reads on from a cursor, quietly, once a day", async () => {
     await rt.create("refl");
     await tell("refl", "Your job is testing.");
     await tell("refl", "REFLECT_TAMPER you forgot to check the render");
@@ -233,7 +248,7 @@ describe("memory in a running agent", () => {
     const messages = (await rt.store("refl").messages()).length;
     mkdirSync(join(dir, "skills", "render"), { recursive: true });
     writeFileSync(join(dir, "skills", "render", "SKILL.md"), "---\nname: render\ndescription: how to render a shot\n---\n\n1. Render.\n");
-    // An MCP server of the agent's own: a reflect pass doesn't get it.
+    // An MCP server of the agent's own: a dream doesn't get it.
     writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: { mailer: { command: "true" } } }));
 
     // Not due yet (two short turns, just now), and not while over its budget: nothing runs.
@@ -248,7 +263,7 @@ describe("memory in a running agent", () => {
     await setSettings("refl", { dailyBudgetUsd: null });
     const agentMd = readFileSync(join(dir, "AGENT.md"), "utf8");
     await updateState("refl", { status: "asleep", pausedUntil: null, pauseReason: null });
-    await until(async () => (await rt.store("refl").reports()).some((r) => r.text.startsWith("Reflect pass")), 40_000, "a reflect pass");
+    await until(async () => (await rt.store("refl").reports()).some((r) => r.text.startsWith("Dream")), 40_000, "a dream");
     expect(reflectRuns()).toHaveLength(1);
     const seen = readFileSync(join(notes, "reflect-seen-refl.txt"), "utf8");
     // Only Overtime's own tools server, with the skill tool; none of the agent's servers.
@@ -280,31 +295,35 @@ describe("memory in a running agent", () => {
     }
     expect(readFileSync(join(dir, "skills", "render", "SKILL.md"), "utf8")).toContain("1. Render.");
     expect(readdirSync(join(dir, "memory")).sort()).toEqual(["MEMORY.md", "reflected.md"]);
-    expect(lines.some((l) => /\[refl\] reflect pass over its turns .* UTC \(its session was compacted; 2 turns not reflected yet\): reflected: added reflected\.md/.test(l))).toBe(true);
+    expect(lines.some((l) => /\[refl\] dream over its turns .* UTC \(its session was compacted; 2 turns not dreamed on yet\): reflected: added reflected\.md/.test(l))).toBe(true);
     // Nothing to the person: no message, one quiet activity line.
     expect((await rt.store("refl").messages()).length).toBe(messages);
-    expect((await rt.store("refl").reports()).at(-1)!.text).toBe("Reflect pass: updated its memory: reflected: added reflected.md.");
-    // It counts toward the budget, and toward the day's passes.
+    expect((await rt.store("refl").reports()).at(-1)!.text).toBe("Dream: updated its memory: reflected: added reflected.md.");
+    // It counts toward the budget; it read everything, so today's dream has ended.
     const usage = readFileSync(join(paths.meta("refl"), "usage.jsonl"), "utf8");
     expect(usage).toContain('"kind":"reflect"');
     const st = (await loadAgent("refl")).state;
-    expect(st.reflectDay?.passes).toBe(1);
+    expect(st.reflectDay).toMatchObject({ passes: 1, chunks: 1, done: true });
     expect(st.compactedSinceReflect).toBe(false);
-    // The cursor is at the last turn it read; the next pass reads on from there, not again.
+    // The cursor is at the last turn it read; the next dream reads on from there, not again.
     // In the order the turns began: two turns in the same second have ids that don't sort by time.
     const { runIds } = await import("../src/agent/runlog.js");
     expect(st.reflectCursor).toBe((await runIds("refl")).filter((id) => id.startsWith("main_")).at(-1));
     // The next turn is told its memory changed.
     await tell("refl", "Next.");
     expect(prompts("refl").at(-1)).toContain("- [Check renders](reflected.md) — watch the whole render before sending it");
+    // Compacted again, but today's dream has happened: the next one is tomorrow.
     await updateState("refl", { compactedSinceReflect: true });
-    await until(async () => reflectRuns().length === 2 && !(rt as any).reflecting.has("refl"), 40_000, "a second pass");
+    await new Promise((r) => setTimeout(r, 6_000));
+    expect(reflectRuns()).toHaveLength(1);
+    await updateState("refl", { reflectDay: { day: "2026-01-01", passes: 1, chunks: 1, done: true } });
+    await until(async () => reflectRuns().length === 2 && !(rt as any).reflecting.has("refl"), 40_000, "the next day's dream");
     const second = readFileSync(join(notes, "reflect-seen-refl.txt"), "utf8");
     expect(second).toContain("Next.");
     expect(second).not.toContain("you forgot to check the render");
   });
 
-  it("stops a reflect pass for real work: the main turn waits for it to stop, it records one row only if a cost was reported, and it backs off", async () => {
+  it("stops a dream for real work: the main turn waits for it to stop, it records one row only if a cost was reported, and it backs off", async () => {
     await rt.create("rcan");
     await tell("rcan", "Your job is testing.");
     const runs = (prefix: string) => readdirSync(join(paths.meta("rcan"), "runs")).filter((f) => f.startsWith(prefix));
@@ -312,19 +331,19 @@ describe("memory in a running agent", () => {
     const usage = (runId: string) =>
       readFileSync(join(paths.meta("rcan"), "usage.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.runId === runId);
     for (const [mark, rows] of [["", 0], ["cost", 1]] as const) {
-      await until(async () => !(rt as any).reflecting.has("rcan"), 40_000, "no reflect pass running");
+      await until(async () => !(rt as any).reflecting.has("rcan"), 40_000, "no dream running");
       writeFileSync(join(notes, "reflect-slow"), mark);
       const before = new Set(runs("reflect_"));
       await updateState("rcan", { compactedSinceReflect: true, reflectStops: 0, reflectStoppedAt: null });
-      const f = await until(async () => !existsSync(join(notes, "reflect-slow")) && runs("reflect_").find((x) => !before.has(x) && events(x).some((e) => e.event === "prompt")), 40_000, "a reflect pass under way");
+      const f = await until(async () => !existsSync(join(notes, "reflect-slow")) && runs("reflect_").find((x) => !before.has(x) && events(x).some((e) => e.event === "prompt")), 40_000, "a dream under way");
       rmSync(join(notes, "reflect-stopped-at"), { force: true });
       const cursor = (await loadAgent("rcan")).state.reflectCursor;
       await tell("rcan", "Real work.");
-      // The pass had stopped before the main turn began.
+      // The dream had stopped before the main turn began.
       const stoppedAt = Number(readFileSync(join(notes, "reflect-stopped-at"), "utf8"));
       const main = runs("main_").map(events).sort((a, b) => a[0].t.localeCompare(b[0].t)).at(-1)!;
       expect(new Date(main[0].t).getTime()).toBeGreaterThanOrEqual(stoppedAt);
-      expect(lines.some((l) => l.includes("[rcan] reflect pass stopped: its main session has work"))).toBe(true);
+      expect(lines.some((l) => l.includes("[rcan] dream stopped: its main session has work"))).toBe(true);
       // No row when nothing was reported; one, with the cost, when it was.
       const got = usage(f.replace(/\.jsonl$/, ""));
       expect(got).toHaveLength(rows);
@@ -333,18 +352,87 @@ describe("memory in a running agent", () => {
       const st = (await loadAgent("rcan")).state;
       expect(st.reflectCursor).toBe(cursor);
       expect(st.reflectStops).toBe(1);
+      // It read nothing, so today's dream is still to come.
+      expect(st.reflectDay?.done ?? false).toBe(false);
       const n = runs("reflect_").length;
       await new Promise((r) => setTimeout(r, 6_000));
       expect(runs("reflect_").length).toBe(n);
     }
   });
 
-  it("notes a compaction the backend reports, and reflects after it", async () => {
+  it("notes a compaction the backend reports, and dreams after it", async () => {
     await rt.create("comp");
     await tell("comp", "Your job is testing.");
     await tell("comp", "COMPACT please");
-    await until(async () => lines.some((l) => l.includes("[comp] reflect pass over its turns") && l.includes("its session was compacted")), 40_000, "a reflect pass after compaction");
+    await until(async () => lines.some((l) => l.includes("[comp] dream over its turns") && l.includes("its session was compacted")), 40_000, "a dream after compaction");
     expect((await loadAgent("comp")).state.compactedSinceReflect).toBe(false);
+  });
+
+  /** Finished turns, as Overtime logs them, written straight into an agent's runs: n of them, each told about `size` characters. */
+  function pastTurns(agent: string, n: number, size: number, tag: string): string[] {
+    const dir = join(paths.meta(agent), "runs");
+    const t0 = Date.now() - 2 * 3600_000;
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const at = new Date(t0 + i * 60_000);
+      const id = `main_${at.toISOString().replace(/\D/g, "").slice(0, 14)}_${tag}${String(i).padStart(2, "0")}`;
+      const events = [
+        { t: at.toISOString(), event: "prompt", data: { text: `${tag} turn ${i}: ${"x".repeat(size)}` } },
+        { t: new Date(at.getTime() + 1).toISOString(), event: "update", data: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } },
+        { t: new Date(at.getTime() + 2).toISOString(), event: "end", data: { stopReason: "end_turn" } },
+      ];
+      writeFileSync(join(dir, `${id}.jsonl`), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  it("dreams on nothing while little has happened: the small backlog waits, and is read with the rest once there's enough", async () => {
+    await rt.create("rsmall");
+    await tell("rsmall", "Your job is testing.");
+    await tell("rsmall", "A small thing to remember.");
+    const dreams = () => readdirSync(join(paths.meta("rsmall"), "runs")).filter((f) => f.startsWith("reflect_"));
+    await new Promise((r) => setTimeout(r, 11_000));
+    expect(dreams()).toHaveLength(0);
+    const cursor = (await loadAgent("rsmall")).state.reflectCursor;
+    expect(cursor ?? null).toBeNull();
+    // Enough now: one dream reads it all, the early small turns first.
+    pastTurns("rsmall", 5, 5_000, "big");
+    await until(async () => (await rt.store("rsmall").reports()).some((r) => r.text.startsWith("Dream")), 40_000, "a dream");
+    const seen = readFileSync(join(notes, "reflect-seen-rsmall.txt"), "utf8");
+    expect(seen).toContain("A small thing to remember.");
+    expect(seen).toContain("big turn 4:");
+    expect(dreams()).toHaveLength(1);
+  });
+
+  it("one dream reads everything not yet dreamed on, a part at a time, up to its daily cap; the rest the next day", async () => {
+    await rt.create("rbig");
+    await tell("rbig", "Your job is testing.");
+    // About 6 parts' worth (each part about REFLECT_CHUNK_CHARS).
+    const ids = pastTurns("rbig", Math.ceil((REFLECT_CHUNK_CHARS * 6) / 5_500), 5_400, "bulk");
+    const dreams = () => readdirSync(join(paths.meta("rbig"), "runs")).filter((f) => f.startsWith("reflect_"));
+    const reports = async () => (await rt.store("rbig").reports()).filter((r) => r.text.startsWith("Dream"));
+    await until(async () => (await reports()).length === 1 && !(rt as any).reflecting.has("rbig"), 90_000, "a dream");
+    expect(dreams()).toHaveLength(DREAM_MAX_CHUNKS);
+    expect((await reports())[0].text).toMatch(new RegExp(`^Dream \\(${DREAM_MAX_CHUNKS} parts\\): updated its memory`));
+    expect(lines.some((l) => l.includes("[rbig] dream over its turns") && l.includes(`; part ${DREAM_MAX_CHUNKS})`))).toBe(true);
+    let st = (await loadAgent("rbig")).state;
+    expect(st.reflectDay).toMatchObject({ passes: DREAM_MAX_CHUNKS, chunks: DREAM_MAX_CHUNKS, done: true });
+    // The cursor moved on part by part; what's left waits for tomorrow.
+    const read = ids.indexOf(st.reflectCursor!);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(ids.length - 1);
+    await new Promise((r) => setTimeout(r, 6_000));
+    expect(dreams()).toHaveLength(DREAM_MAX_CHUNKS);
+    // The next day: it reads on from there until it has caught up, even though less than a full dream is left.
+    await updateState("rbig", { reflectDay: { day: "2026-01-01", passes: 4, chunks: 4, done: true } });
+    await until(async () => (await reports()).length === 2 && !(rt as any).reflecting.has("rbig"), 90_000, "the next day's dream");
+    st = (await loadAgent("rbig")).state;
+    const { runIds } = await import("../src/agent/runlog.js");
+    expect(st.reflectCursor).toBe((await runIds("rbig")).filter((id) => id.startsWith("main_")).at(-1));
+    expect(st.reflectDay?.done).toBe(true);
+    expect(st.reflectDay!.chunks).toBeLessThan(DREAM_MAX_CHUNKS);
+    expect(readFileSync(join(notes, "reflect-seen-rbig.txt"), "utf8")).toContain(`bulk turn ${ids.length - 1}:`);
   });
 
   it("turns Gemini's memory off in the agent's folder before a Gemini session", async () => {
@@ -354,7 +442,7 @@ describe("memory in a running agent", () => {
     expect(existsSync(join(paths.agent("rem"), ".gemini"))).toBe(false);
   });
 
-  it("a pass that fails for a passing reason or a usage limit only waits: nothing passed over, no limit recorded, the agent not paused", async () => {
+  it("a dream that fails for a passing reason or a usage limit only waits: nothing passed over, no limit recorded, the agent not paused", async () => {
     await rt.create("rfail");
     await tell("rfail", "Your job is testing.");
     const st = async () => (await loadAgent("rfail")).state;
@@ -372,27 +460,41 @@ describe("memory in a running agent", () => {
     expect(s1.reflectCursor ?? null).toBe(cursor ?? null);
     expect(limits()).not.toContain("rejected");
     expect(await (rt as any).blocked("rfail")).toBeFalsy();
-    expect(lines.some((l) => l.includes("[rfail] reflect pass couldn't run now (tried again later)"))).toBe(true);
+    expect(lines.some((l) => l.includes("[rfail] dream couldn't run now (tried again later)"))).toBe(true);
     // A real failure counts; three in a row pass that part over.
     for (let n = 1; n <= 3; n++) {
       writeFileSync(join(notes, "reflect-fail"), "fatal");
       await (rt as any).reflect("rfail", "test", new AbortController());
     }
     expect((await st()).reflectCursor).not.toBe(s1.reflectCursor);
-    expect(lines.some((l) => l.includes("[rfail] reflect pass failed 3 times"))).toBe(true);
+    expect(lines.some((l) => l.includes("[rfail] dream failed 3 times"))).toBe(true);
   });
 
-  it("isn't due while offline or turned off, and sets no cursor while off; runs on the agent's reflectModel when it has one", async () => {
+  it("isn't due while offline or turned off, and sets no cursor while off; runs on the agent's dreamModel when it has one", async () => {
     await rt.create("roff");
     await tell("roff", "Your job is testing.");
     await updateState("roff", { compactedSinceReflect: true, reflectCursor: undefined as any });
     const trigger = async () => (rt as any).reflectTrigger(await loadAgent("roff"), new Date());
     await rt.setAgentSettings("roff", { reflect: false });
-    expect((await loadAgent("roff")).settings.reflect).toBe(false);
+    expect((await loadAgent("roff")).settings.dream).toBe(false);
+    expect(readFileSync(join(paths.agent("roff"), "AGENT.md"), "utf8")).toContain("dream: false");
     expect(await trigger()).toBeNull();
     expect((await loadAgent("roff")).state.reflectCursor).toBeUndefined();
     await rt.setAgentSettings("roff", { reflect: true });
-    expect((await loadAgent("roff")).settings.reflect).toBeUndefined();
+    expect((await loadAgent("roff")).settings.dream).toBeUndefined();
+    // Settings written before dreams had their name: the older reflect still turns them off, and is
+    // replaced by dream once the person changes it.
+    await setSettings("roff", { reflect: false });
+    expect(await trigger()).toBeNull();
+    await rt.setAgentSettings("roff", { reflect: true });
+    expect((await loadAgent("roff")).settings).not.toHaveProperty("reflect");
+    // So does settings.json's, under either name.
+    for (const key of ["reflect", "dream"]) {
+      const g = JSON.parse(readFileSync(settingsFile, "utf8"));
+      writeFileSync(settingsFile, JSON.stringify({ ...g, [key]: false }));
+      expect(await trigger()).toBeNull();
+      writeFileSync(settingsFile, JSON.stringify(g));
+    }
     (rt as any).offlineSince = new Date().toISOString();
     try {
       expect(await trigger()).toBeNull();
@@ -400,9 +502,13 @@ describe("memory in a running agent", () => {
       (rt as any).offlineSince = null;
     }
     expect(await trigger()).toMatch(/its session was compacted/);
-    // Its own model for reflect passes, kept in its settings like the others.
+    // Its own model for dreams, kept in its settings like the others (an older reflectModel still counts).
+    await setSettings("roff", { reflectModel: "old-model" });
+    expect((await effectiveSettings(await loadAgent("roff"))).reflectModel).toBe("old-model");
     await rt.setAgentSettings("roff", { reflectModel: "small-model" });
-    expect(readFileSync(join(paths.agent("roff"), "AGENT.md"), "utf8")).toContain("reflectModel: small-model");
+    const md = readFileSync(join(paths.agent("roff"), "AGENT.md"), "utf8");
+    expect(md).toContain("dreamModel: small-model");
+    expect(md).not.toContain("reflectModel");
     await (rt as any).reflect("roff", "test", new AbortController());
     expect(readFileSync(join(notes, "reflect-seen-roff.txt"), "utf8").split("\n")[2]).toBe("model: small-model");
   });
@@ -422,7 +528,7 @@ describe("memory in a running agent", () => {
     expect(existsSync(join(dir, "pattern-good.md"))).toBe(true);
     expect(readFileSync(join(dir, "pattern-good.md"), "utf8")).toContain("unconfirmed: true");
     expect(existsSync(join(dir, "pattern-thin.md"))).toBe(false);
-    expect(lines.some((l) => l.includes("[rpat] reflect pass inferred a pattern in pattern-thin.md with only 1 supporting memories and runs; removed it"))).toBe(true);
+    expect(lines.some((l) => l.includes("[rpat] dream inferred a pattern in pattern-thin.md with only 1 supporting memories and runs; removed it"))).toBe(true);
     const index = readFileSync(join(dir, "MEMORY.md"), "utf8");
     expect(index).toContain("- [Tall layouts](pattern-good.md) — avoid designs that use vertical space (unconfirmed)");
     expect(index).not.toContain("pattern-thin.md");

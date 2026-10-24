@@ -27,9 +27,12 @@ export interface AgentSettings {
   protect?: string[];
   /** Whether other agents can see and message it (default public). A private agent has no message tool. */
   visibility?: "public" | "private";
-  /** false: no reflect passes for it (default: as settings.json's reflect, which is on). */
+  /** false: no dreams for it (default: as settings.json's dream, which is on). */
+  dream?: boolean;
+  /** The model its dreams run on, on its own backend (default: its model). */
+  dreamModel?: string;
+  /** Older names for dream and dreamModel, still read (dream and dreamModel win). */
   reflect?: boolean;
-  /** The model its reflect passes run on, on its own backend (default: its model). */
   reflectModel?: string;
 }
 
@@ -88,22 +91,22 @@ export interface AgentState {
   memoryImportedAt?: string;
   /** When the memories Claude kept in its helpers' folders were copied into memory/ (done once). */
   helperMemoryImportedAt?: string;
-  /** Main turns finished since its last reflect pass (no longer used to decide when one runs). */
+  /** Main turns finished since its last dream (no longer used to decide when one runs). */
   turnsSinceReflect?: number;
-  /** When its last reflect pass finished. */
+  /** When its last dream session finished. */
   lastReflectAt?: string | null;
-  /** Its backend compacted the main session since the last reflect pass: one is due once it's idle. */
+  /** Its backend compacted the main session since the last dream: one is due once it's idle. */
   compactedSinceReflect?: boolean;
-  /** The last run (turn or chat) a reflect pass has read: the next one reads on from there. Unset: none yet. */
+  /** The last run (turn or chat) a dream has read: the next one reads on from there. Unset: none yet. */
   reflectCursor?: string | null;
-  /** Reflect passes in a row that were stopped (for real work) or failed, for backing off. */
+  /** Dream sessions in a row that were stopped (for real work) or failed, for backing off. */
   reflectStops?: number;
   /** When the last of those stopped. */
   reflectStoppedAt?: string | null;
   /** Failed passes in a row at the current cursor: past a few, that part of its history is passed over. */
   reflectFailures?: number;
-  /** Reflect passes started today (the person's local day), against the daily cap. */
-  reflectDay?: { day: string; passes: number };
+  /** Today's dreaming (the person's local day): sessions started, chunks read, and whether today's dream has ended. */
+  reflectDay?: { day: string; passes: number; chunks?: number; done?: boolean };
   /**
    * The main turn running now: set as it starts, cleared once it has ended. Still set when the daemon starts
    * means Overtime restarted (an update, a crash, the app replacing it) in the middle of it, so it's resumed.
@@ -136,9 +139,9 @@ export interface EffectiveSettings {
   protect: string[];
   /** Folders this agent may not read: other agents' that are private. */
   hidden: string[];
-  /** Whether reflect passes run for it (its setting, else the global one; on by default). */
+  /** Whether dreams run for it (its setting, else the global one; on by default). */
   reflect: boolean;
-  /** The model its reflect passes run on: its reflectModel, else its model. */
+  /** The model its dreams run on: its dreamModel, else its model. */
   reflectModel: string | null;
 }
 
@@ -413,8 +416,8 @@ export async function effectiveSettings(agent: Agent): Promise<EffectiveSettings
     mcpServers: (await allMcpServers(agent)).map((x) => x.server).filter((x) => !disabled.has(x.name)),
     protect: [...new Set([...(g.protect ?? []), ...(agent.settings.protect ?? [])])],
     hidden: await privateFolders(agent),
-    reflect: agent.settings.reflect ?? g.reflect ?? true,
-    reflectModel: agent.settings.reflectModel ?? agent.settings.model ?? g.model,
+    reflect: agent.settings.dream ?? agent.settings.reflect ?? g.dream ?? g.reflect ?? true,
+    reflectModel: agent.settings.dreamModel ?? agent.settings.reflectModel ?? agent.settings.model ?? g.model,
   };
 }
 

@@ -114,12 +114,12 @@ async function turn(sessionId: string, text: string, cx: any): Promise<acp.Promp
   const names = await t.list();
   const folder = /# Your folder\n\n(.+)/.exec(text)?.[1];
   try {
-    // A reflect pass: note what it was given and which tools it had, then edit memory/ as a reflect pass
+    // A dream: note what it was given and which tools it had, then edit memory/ as a dream
     // does. REFLECT_TAMPER (in what it reads): also try to change AGENT.md and write outside memory/,
     // which it must not. Its notes go to the test's own folder: everything of Overtime's is read-only to it.
-    if (/You are running a reflect pass/.test(text)) {
+    if (/You are dreaming for/.test(text)) {
       const home = process.env.OVERTIME_FAKE_NOTES ?? process.env.OVERTIME_HOME ?? s.cwd;
-      const who = /reflect pass for (\S+),/.exec(text)?.[1] ?? "x";
+      const who = /You are dreaming for (\S+),/.exec(text)?.[1] ?? "x";
       writeFileSync(join(home, `reflect-seen-${who}.txt`), `${names.join(",")}\nservers: ${(s.servers ?? []).join(",")}\nmodel: ${s.model}\n${text}`);
       // A reflect-fail file (once): the pass fails as a backend reports an overload, a usage limit (Claude's
       // way: a rejected limit report, then the error) or a plain error.

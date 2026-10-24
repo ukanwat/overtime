@@ -32,7 +32,7 @@ export function memoryText(index: string): string {
 
 /**
  * Past the cap, a note to consolidate the index. It goes after the person's request in a turn (and in
- * a reflect pass), so it never comes ahead of the work it was woken for. "" under the cap.
+ * a dream), so it never comes ahead of the work it was woken for. "" under the cap.
  */
 export function memoryOverCap(index: string): string {
   const lines = index.trim() ? index.trim().split("\n").length : 0;
@@ -202,12 +202,12 @@ export async function markStale(agentDir: string, now = new Date()): Promise<num
   return changed;
 }
 
-/** At most this many patterns a reflect pass may infer at once, each from at least INFERRED_MIN_SUPPORT memories or runs. */
+/** At most this many patterns a dream session may infer at once, each from at least INFERRED_MIN_SUPPORT memories or runs. */
 export const INFERRED_PER_PASS = 2;
 export const INFERRED_MIN_SUPPORT = 3;
 
 /**
- * Hold a reflect pass's inferred patterns (source: inferred) to their bounds: new ones need at least
+ * Hold a dream's inferred patterns (source: inferred) to their bounds: new ones need at least
  * INFERRED_MIN_SUPPORT supporting memories and runs, and only the first INFERRED_PER_PASS stay; every
  * inferred memory is marked unconfirmed, in its file and its index line. `before`: the memory files
  * there were before the pass. Returns the files it removed, and why.
