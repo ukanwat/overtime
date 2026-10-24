@@ -472,7 +472,7 @@ async function main() {
         row("backend", s.backend);
         row("model", s.model ?? "default", s.model ? "" : "the backend's own choice");
         row("budget", `$${s.dailyBudgetUsd} a day`, s.costReported ? `$${s.spentUsd.toFixed(2)} spent today` : "");
-        row("tokens", s.dailyTokenBudget ? `${s.dailyTokenBudget.toLocaleString()} a day` : "no limit", `${s.tokensToday.toLocaleString()} used today`);
+        row("tokens", s.dailyTokenBudget ? `${s.dailyTokenBudget.toLocaleString()} a day` : "no limit", s.tokensReported === false ? "usage unavailable today" : `${s.tokensToday.toLocaleString()} used today`);
         row("workspace", s.workspace, s.workspaceIsDefault ? "its own folder" : "");
         row("visibility", s.visibility, s.visibility === "public" ? "other agents see it and can message it" : "hidden from other agents");
         row("reflect", s.reflect ? "on" : "off", s.reflect ? `passes run on ${s.reflectModel ?? "its own model"}` : "no reflect passes");

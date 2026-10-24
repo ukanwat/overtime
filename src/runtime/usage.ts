@@ -76,7 +76,7 @@ function sameLocalDay(a: Date, b: Date): boolean {
 }
 
 /** Today's totals for one agent (local day), from what backends reported. */
-export async function usageToday(agent: string, now = new Date(), kind?: string): Promise<{ usd: number; costReported: boolean; tokens: number; turns: number }> {
+export async function usageToday(agent: string, now = new Date(), kind?: string): Promise<{ usd: number; costReported: boolean; tokens: number; tokensReported: boolean; turns: number }> {
   const rows = (await readJsonl<TurnUsage>(usagePath(agent))).filter((r) => sameLocalDay(new Date(r.t), now) && (!kind || r.kind === kind));
   let usd = 0;
   let costReported = false;
@@ -88,7 +88,7 @@ export async function usageToday(agent: string, now = new Date(), kind?: string)
     }
     tokens += r.tokens?.total ?? 0;
   }
-  return { usd, costReported, tokens, turns: rows.length };
+  return { usd, costReported, tokens, tokensReported: rows.length === 0 || rows.some((r) => r.tokens != null), turns: rows.length };
 }
 
 const limitsPath = () => join(paths.agentsDir(), "..", "limits.json");

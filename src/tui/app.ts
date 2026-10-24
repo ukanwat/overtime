@@ -134,8 +134,8 @@ type McpStatus = Record<string, { ok: boolean; tools: string[]; error?: string; 
  */
 type NewAgentDraft = {
   name: string;
-  patch: { backend?: string; model?: string | null; dailyBudgetUsd?: number; workspace?: string | null; visibility?: "public" | "private" };
-  defaults?: { backend: string; model: string | null; dailyBudgetUsd: number };
+  patch: { backend?: string; model?: string | null; dailyBudgetUsd?: number; dailyTokenBudget?: number | null; workspace?: string | null; visibility?: "public" | "private" };
+  defaults?: { backend: string; model: string | null; dailyBudgetUsd: number; dailyTokenBudget: number | null };
   status?: { name: string; missing: string | null }[];
   ready?: Promise<void>;
 };
@@ -1551,7 +1551,7 @@ export class App implements Component {
       { label: "Model", field: "model", value: (d ? d.model : a.model) ?? "default", note: (d ? d.model : a.model) ? "" : "the backend's choice" },
       { label: "Budget", heading: true },
       { label: "Daily budget", field: "budget", value: `$${fmtMoney(d?.dailyBudgetUsd ?? a.budgetUsd)} a day`, note: cost ? `$${(d?.spentUsd ?? a.spentUsd).toFixed(2)} spent today` : "this backend doesn't report cost" },
-      { label: "Token budget", field: "tokens", value: d?.dailyTokenBudget ? `${fmtTokens(d.dailyTokenBudget)} a day` : "none", note: `${fmtTokens(d?.tokensToday ?? a.tokensToday)} used today`.replace(" tokens", "") },
+      { label: "Token budget", field: "tokens", value: d?.dailyTokenBudget ? `${fmtTokens(d.dailyTokenBudget)} a day` : "none", note: d?.tokensReported === false ? "token usage unavailable today" : `${fmtTokens(d?.tokensToday ?? a.tokensToday)} used today`.replace(" tokens", "") },
       { label: "Visibility", heading: true },
       {
         label: "Other agents",
@@ -1639,6 +1639,7 @@ export class App implements Component {
     const run = this.draftRunsOn(d);
     const missing = d.status?.find((b) => b.name === run.backend)?.missing;
     const budget = p.dailyBudgetUsd ?? d.defaults?.dailyBudgetUsd;
+    const tokens = p.dailyTokenBudget !== undefined ? p.dailyTokenBudget : d.defaults?.dailyTokenBudget;
     const visibility = p.visibility ?? "public";
     return [
       { label: "Runs on", heading: true },
@@ -1646,6 +1647,7 @@ export class App implements Component {
       { label: "Model", field: "model", value: run.model ?? "default", note: run.model ? "" : "the backend's choice" },
       { label: "Budget", heading: true },
       { label: "Daily budget", field: "budget", value: budget === undefined ? "default" : `$${fmtMoney(budget)} a day`, note: p.dailyBudgetUsd === undefined ? "the default" : "" },
+      { label: "Token budget", field: "tokens", value: tokens === undefined ? "default" : tokens === null ? "none" : `${fmtTokens(tokens)} a day`, note: p.dailyTokenBudget === undefined ? "the default" : "" },
       { label: "Visibility", heading: true },
       {
         label: "Other agents",
@@ -1711,6 +1713,8 @@ export class App implements Component {
       const v = p
         ? row.field === "budget"
           ? fmtMoney(p.dailyBudgetUsd ?? o.draft!.defaults?.dailyBudgetUsd ?? 0)
+          : row.field === "tokens"
+            ? String((p.dailyTokenBudget !== undefined ? p.dailyTokenBudget : o.draft!.defaults?.dailyTokenBudget) ?? "")
           : p.workspace
             ? tilde(p.workspace)
             : ""
@@ -2131,7 +2135,12 @@ export class App implements Component {
     const where = narrow && this.agents.length > 1 ? muted(`  ${this.sel + 1}/${this.agents.length} ↑↓`) : "";
     const lines = [spread(`  ${bold(a.name)}${where}  ${state}`, btn + " ", w)];
     const doing = own ? italic(muted(own)) : "";
-    lines.push(spread(`  ${doing}`, muted(`${money(a)}  ·  ${a.backend}${a.model ? ` · ${a.model}` : ""}`) + " ", w));
+    const meta = `  ·  ${a.backend}${a.model ? ` · ${a.model}` : ""}`;
+    const budget = money(a, true, Math.max(0, w - 3 - visibleWidth(meta)));
+    const usage = visibleWidth(budget + meta) <= w - 3 ? budget + meta : money(a, true, Math.max(0, w - 3));
+    // A few columns of activity is just "…"; the budget keeps the row instead.
+    const room = w - visibleWidth(usage) - 4;
+    lines.push(spread(room >= 12 ? `  ${doing}` : "", muted(usage) + " ", w));
     if (a.trouble?.signIn && a.status !== "working") lines.push(fit(`  ${red("Not signed in:")} ${muted(`sign in to ${a.trouble.backend} in a terminal; ${a.name} carries on by itself once you have.`)}`, w));
     else if (a.lastError && a.status !== "working") lines.push(fit(`  ${red("Last turn failed:")} ${muted(a.lastError)}`, w));
     lines.push(faint("─".repeat(w)));

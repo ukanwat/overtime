@@ -26,6 +26,18 @@ the agent decides to keep:
 - Everything else (notes, data, decisions, scripts, archives) is organised by the agent, the way
   a senior keeps their own desk.
 
+**Daily budgets count what backends report.** The default is 20 million tokens and $100 per agent
+per local day. Both caps apply; the usage line shows the higher known fraction with its units and a
+static bar. Recorded token totals include cached tokens when reported by the backend. These local
+budgets are separate from subscription quotas and are checked between turns, so a running turn can
+overshoot them. Missing reports cannot be counted or priced; mixed-backend days show the reported
+portion of usage, including earlier reported dollar costs.
+
+Existing explicit global or agent limits stay as configured, including an explicit token cap of
+`null` (off). Missing settings inherit the defaults. Use `overtime set <name> tokens=off` to turn off
+an agent's token cap, or `tokens=7m` for a custom cap. Off is stored explicitly rather than resetting
+to the global default. Other settings keep their existing reset behavior.
+
 **Claude keeps its session through compaction.** By default, Overtime asks Claude to use a 200,000-token
 auto-compaction window, capped at the model's own window. Claude reserves space within that window
 for summarising the conversation, then continues the same session from its summary. This limits how
@@ -84,7 +96,7 @@ each a separate session with only what it needs, in its own git worktree, on whi
 model suits it. The agent reviews what comes back before accepting it. Helpers are never black
 boxes: each one has its own transcript you can open.
 
-**It stays within a budget**, $100 a day per agent unless you set another. Spend is what the backend itself reports. On a Claude subscription
+**It checks daily budgets**, $100 and 20 million tokens per agent unless you set others. Spend is what the backend itself reports. On a Claude subscription
 your real limit is the plan's usage window, so Overtime reads that too: when you hit it, agents on
 that backend pause until the exact reset time instead of failing.
 
@@ -222,8 +234,8 @@ laptop. It asks before destroying things outside its folders, spending money or 
 you, and anything under `protect` is read-only to it, enforced by the OS.
 
 **How do I keep spending in check?**
-Every agent has a daily budget ($100 by default; `overtime set <name> budget=10`). When it's used,
-the agent pauses until tomorrow and you get one alert. Raising it lifts the pause at once.
+Daily budgets default to $100 and 20 million reported tokens per agent (`overtime set <name> budget=10 tokens=7m`). When either cap is used,
+the agent pauses until tomorrow and you get one alert. Raising a cap lifts the pause once both allow work.
 
 **Where is my data?**
 In plain files under `~/overtime` (or `$OVERTIME_HOME`): each agent's folder, its conversation, and

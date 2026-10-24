@@ -40,7 +40,7 @@ Global, in `~/overtime/settings.json`:
 | `backend` | `"claude"` | backend new agents use |
 | `model` | `null` | model id, or null for the backend's own default |
 | `dailyBudgetUsd` | `100` | daily spend cap per agent, from the cost the backend reports |
-| `dailyTokenBudget` | `null` | daily token cap, for backends that report no cost |
+| `dailyTokenBudget` | `20000000` | daily token cap per agent, alongside the dollar cap (`null` = off) |
 | `turnTimeoutMinutes` | `180` | longest a single work session may run |
 | `mcpServers` | `[]` | MCP servers every agent gets (see MCP) |
 | `protect` | `[]` | paths no agent may write to, e.g. `["~/Documents", "~/.ssh"]` |
@@ -209,9 +209,10 @@ they type `/`). Load that skill and follow it for that message.
 
 ## Budgets and limits
 
-- Daily budget per agent (default $100) from the backend's reported cost; or a token budget. When it's
-  used, you pause until tomorrow and the person gets one alert. Raising it (Settings, or
-  `overtime set <name> budget=…`) lifts the pause at once.
+- Daily budgets per agent: $100 from the backend's reported cost and 20 million reported tokens; both
+  apply. When either is used, you pause until tomorrow and the person gets one alert. Raising it
+  (Settings, or `overtime set <name> budget=…` / `tokens=…`) lifts the pause once both allow work.
+  `tokens=off` turns the token cap off and stays off; it isn't reset to the default.
 - On a subscription usage limit (e.g. Claude's 5-hour or weekly window), agents on that backend and
   model pause (limits are per model: opus can be over while sonnet isn't). They try again every 15
   minutes or at the reset, sooner when a turn on the same model gets through.

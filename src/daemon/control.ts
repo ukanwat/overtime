@@ -37,6 +37,8 @@ export interface AgentSummary {
   costReported: boolean;
   tokensToday: number;
   budgetUsd: number;
+  budgetTokens: number | null;
+  tokensReported: boolean;
   backend: string;
   model: string | null;
   lastError: string | null;
@@ -254,6 +256,7 @@ export class ControlServer {
         spentUsd: today.usd,
         costReported: today.costReported,
         tokensToday: today.tokens,
+        tokensReported: today.tokensReported,
       };
     },
     new: async ({ name, ...settings }) => {
@@ -263,7 +266,7 @@ export class ControlServer {
     /** What a new agent gets unless the person chooses otherwise. */
     defaults: async () => {
       const g = await loadSettings();
-      return { backend: g.backend, model: g.model, dailyBudgetUsd: g.dailyBudgetUsd };
+      return { backend: g.backend, model: g.model, dailyBudgetUsd: g.dailyBudgetUsd, dailyTokenBudget: g.dailyTokenBudget };
     },
     stop: async ({ name }) => {
       await this.rt.stopAgent(name);
@@ -340,6 +343,8 @@ export class ControlServer {
       costReported: today.costReported,
       tokensToday: today.tokens,
       budgetUsd: eff.dailyBudgetUsd,
+      budgetTokens: eff.dailyTokenBudget,
+      tokensReported: today.tokensReported,
       backend: eff.backend,
       model: eff.model,
       lastError: a.state.lastError,

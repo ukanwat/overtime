@@ -445,7 +445,8 @@ export async function setSettings(name: string, patch: { [K in keyof AgentSettin
     const next: AgentSettings = { ...cur };
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined) continue;
-      if (v === null || v === "") delete (next as any)[k];
+      if (k === "dailyTokenBudget" && v === null) next.dailyTokenBudget = null;
+      else if (v === null || v === "") delete (next as any)[k];
       else (next as any)[k] = v;
     }
     await writeSettingsSnapshot(name, next);

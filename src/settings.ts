@@ -19,7 +19,7 @@ export interface Settings {
   model: string | null;
   /** Daily spend cap per agent, in US dollars, counted from the cost the backend itself reports. */
   dailyBudgetUsd: number;
-  /** Daily token cap per agent, for backends that report no cost (null = no token cap). Exact counts from the backend. */
+  /** Daily token cap per agent, alongside the dollar cap (null = no token cap). Exact counts from the backend. */
   dailyTokenBudget: number | null;
   /** Longest a single turn may run before Overtime cancels it, in minutes. */
   turnTimeoutMinutes: number;
@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backend: "claude",
   model: null,
   dailyBudgetUsd: 100,
-  dailyTokenBudget: null,
+  dailyTokenBudget: 20_000_000,
   turnTimeoutMinutes: 180,
   mcpServers: [],
   protect: [],

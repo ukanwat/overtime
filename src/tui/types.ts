@@ -65,6 +65,7 @@ export interface AgentSettingsView {
   spentUsd: number;
   costReported: boolean;
   tokensToday: number;
+  tokensReported?: boolean;
 }
 
 /** A session that is running right now, streamed from the daemon (text so far, current step). */

@@ -1,3 +1,4 @@
+import { selectedDailyLimit } from "../runtime/budgets.js";
 import { EventEmitter } from "node:events";
 import { listSkills, skillsBlock } from "../skills.js";
 import { existsSync } from "node:fs";
@@ -406,7 +407,7 @@ export class Runtime extends EventEmitter implements ToolHost {
     const a = await loadAgent(agent);
     const eff = await effectiveSettings(a);
     const u = await usageToday(agent);
-    return { usd: u.usd, costReported: u.costReported, tokens: u.tokens, budgetUsd: eff.dailyBudgetUsd, budgetTokens: eff.dailyTokenBudget };
+    return { usd: u.usd, costReported: u.costReported, tokens: u.tokens, tokensReported: u.tokensReported, budgetUsd: eff.dailyBudgetUsd, budgetTokens: eff.dailyTokenBudget };
   }
 
   wakeMain(agent: string, reason: string): void {
@@ -622,13 +623,12 @@ export class Runtime extends EventEmitter implements ToolHost {
     const lim = await limitInfo(b, model ?? eff.model);
     if (lim) return { kind: "limit", until: lim.retryAt, resetsAt: lim.resetsAt, backend: b };
     const today = await usageToday(agentName);
-    const overUsd = today.costReported && today.usd >= eff.dailyBudgetUsd;
-    const overTokens = eff.dailyTokenBudget != null && today.tokens >= eff.dailyTokenBudget;
-    if (!overUsd && !overTokens) return null;
+    const limit = selectedDailyLimit({ ...today, budgetUsd: eff.dailyBudgetUsd, budgetTokens: eff.dailyTokenBudget });
+    if (!limit || limit.fraction < 1) return null;
     const tomorrow = new Date();
     tomorrow.setHours(24, 5, 0, 0);
-    const text = overUsd
-      ? `${agentName} has used $${today.usd.toFixed(2)} today (budget $${eff.dailyBudgetUsd.toFixed(2)}, as reported by ${eff.backend}). It resumes tomorrow. To keep it going today, raise its daily budget in Settings (→), or run: overtime set ${agentName} budget=…`
+    const text = limit.kind === "usd"
+      ? `${agentName} has used $${today.usd.toFixed(2)} today (budget $${eff.dailyBudgetUsd.toFixed(2)}, reported costs only). It resumes tomorrow. To keep it going today, raise its daily budget in Settings (→), or run: overtime set ${agentName} budget=…`
       : `${agentName} has used ${today.tokens.toLocaleString()} tokens today (budget ${eff.dailyTokenBudget!.toLocaleString()}). It resumes tomorrow. To keep it going today, raise its token budget in Settings (→), or run: overtime set ${agentName} tokens=…`;
     return { kind: "budget", until: tomorrow, text };
   }
@@ -1041,19 +1041,23 @@ export class Runtime extends EventEmitter implements ToolHost {
    */
   private async noCostNotice(agentName: string, backend: string): Promise<void> {
     const a = await loadAgent(agentName);
-    if (a.state.noCostNoticeFor === backend) return;
-    await updateState(agentName, { noCostNoticeFor: backend });
     const eff = await effectiveSettings(a);
-    const cap = eff.dailyTokenBudget != null ? `Its token budget (${eff.dailyTokenBudget.toLocaleString()} a day) is what limits it.` : `Nothing limits its spending yet: set a token budget in its settings in the app (→), or with \`overtime set ${agentName} tokens=2m\`.`;
-    await this.store(agentName).addMessage({ from: "overtime", kind: "alert", title: `${backend} doesn't report cost`, text: `${agentName} runs on ${backend}, which doesn't say what its turns cost, so its $${eff.dailyBudgetUsd} daily budget can't be kept. ${cap}`, urgent: eff.dailyTokenBudget == null, baseDir: a.dir });
-    if (eff.dailyTokenBudget == null) this.notify(`${agentName}'s spending isn't capped`, `${backend} doesn't report cost. Set a token budget in its settings.`);
+    // Keep the notice available if the person later switches the token cap off.
+    if (eff.dailyTokenBudget != null || a.state.noCostNoticeFor === backend) return;
+    await updateState(agentName, { noCostNoticeFor: backend });
+    const cap = `Nothing limits its spending yet: set a token budget in its settings in the app (→), or with \`overtime set ${agentName} tokens=20m\`.`;
+    await this.store(agentName).addMessage({ from: "overtime", kind: "alert", title: `${backend} doesn't report cost`, text: `${agentName} runs on ${backend}, which doesn't say what its turns cost, so its $${eff.dailyBudgetUsd} daily budget can't be kept. ${cap}`, urgent: true, baseDir: a.dir });
+    this.notify(`${agentName}'s spending isn't capped`, `${backend} doesn't report cost. Set a token budget in its settings.`);
     this.changed(agentName, "messages");
   }
 
   /** What every main turn is told besides the time: spend so far today and helpers still running. */
   private async turnHeader(agentName: string): Promise<string> {
     const s = await this.spentToday(agentName);
-    const spend = s.costReported ? `Spent today: $${s.usd.toFixed(2)} of $${s.budgetUsd.toFixed(2)} (as your backend reports it).` : s.tokens ? `Used today: ${s.tokens.toLocaleString()} tokens${s.budgetTokens != null ? ` of ${s.budgetTokens.toLocaleString()}` : ""}.` : `Nothing spent yet today (budget $${s.budgetUsd.toFixed(2)}).`;
+    const spend = [
+      s.costReported ? `Spent today: $${s.usd.toFixed(2)} of $${s.budgetUsd.toFixed(2)} (reported costs only).` : "Cost not reported today.",
+      `${s.tokensReported ? `Used today: ${s.tokens.toLocaleString()} tokens` : "Token usage not reported today"}${s.budgetTokens != null ? ` (daily token budget ${s.budgetTokens.toLocaleString()})` : " (no token cap)"}.`,
+    ].join("\n");
     const running = (await this.store(agentName).helpers()).filter((h) => h.status === "running");
     const helpers = running.length ? `Helpers still running: ${running.map((h) => `${h.id} (${h.task.split("\n")[0].slice(0, 60)})`).join("; ")}.` : "";
     const { liveBackground } = await import("../runtime/leftovers.js");

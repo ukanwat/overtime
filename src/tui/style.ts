@@ -1,3 +1,4 @@
+import { selectedDailyLimit } from "../runtime/budgets.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, extname } from "node:path";
@@ -362,9 +363,28 @@ export function statusLine(a: StatusLike): string {
   return stateGlyph(a, 0).glyph + " " + p.color(p.word) + (p.detail ? gray(` · ${p.detail}`) : "");
 }
 
-export function money(a: { costReported: boolean; spentUsd: number; budgetUsd: number; tokensToday: number }): string {
-  if (a.costReported) return `$${a.spentUsd.toFixed(2)} of $${a.budgetUsd % 1 ? a.budgetUsd.toFixed(2) : a.budgetUsd} today`;
-  return a.tokensToday ? `${Math.round(a.tokensToday / 1000)}k tokens today` : "nothing spent today";
+type BudgetDisplay = { costReported: boolean; spentUsd: number; budgetUsd: number; tokensToday: number; budgetTokens?: number | null; tokensReported?: boolean };
+const compactTokens = (n: number): string => n >= 1e6 ? `${Number((n / 1e6).toFixed(1))}m` : n >= 1e3 ? `${Number((n / 1e3).toFixed(1))}k` : String(Math.round(n));
+
+/** The same selected cap as enforcement; a static bar is optional for the agent page. */
+export function money(a: BudgetDisplay, bar = false, width = Infinity): string {
+  const limit = selectedDailyLimit({ usd: a.spentUsd, costReported: a.costReported, tokens: a.tokensToday,
+    tokensReported: a.tokensReported, budgetUsd: a.budgetUsd, budgetTokens: a.budgetTokens });
+  if (!limit) {
+    if (a.budgetTokens != null && Number.isFinite(a.budgetTokens) && a.budgetTokens > 0 && a.tokensReported === false) return `Tokens unknown/${compactTokens(a.budgetTokens)} today`;
+    if (a.tokensReported === false) return "Usage unavailable · no token cap";
+    return `Tokens ${compactTokens(a.tokensToday)} today · no token cap`;
+  }
+  const percent = limit.cap === 0 ? "limit reached" : `${Math.floor(limit.fraction * 100)}%`;
+  const label = limit.kind === "tokens"
+    ? `Tokens ${compactTokens(limit.used)}/${compactTokens(limit.cap)} ${percent}`
+    : `$${limit.used.toFixed(2)}/$${Number(limit.cap.toFixed(2))} ${percent}`;
+  const text = `${label} today`;
+  // Preserve numbers and units first on narrow terminals; the bar adds no new information.
+  const cells = Math.min(8, Math.floor(width - visibleWidth(text) - 3));
+  if (!bar || cells < 4) return text;
+  const filled = Math.round(Math.min(1, Math.max(0, limit.fraction)) * cells);
+  return `[${"━".repeat(filled)}${"·".repeat(cells - filled)}] ${text}`;
 }
 
 // ---------- safety ----------
