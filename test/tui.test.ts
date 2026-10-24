@@ -117,9 +117,9 @@ describe("terminal app, against a real daemon", () => {
     t.type(`look at ${home}/agents/alpha/AGENT.md please`);
     t.press(KEY.enter);
     await seen("main reply to: look at", 40_000);
-    // The path is clickable in the text, and listed under the message.
+    // The path is clickable in the text, and not listed again under the message.
     expect(t.raw).toContain(`\x1b]8;;file://`);
-    await seen("↗");
+    expect(await t.screen()).not.toContain("↗");
     t.press(KEY.ctrlL); // pick it with the keyboard
     await seen("Enter opens");
     t.press(KEY.enter);
@@ -464,7 +464,7 @@ describe("terminal app, with a scripted daemon", () => {
         const c = new FakeClient();
         c.data.agents = agents;
         const { app, seen } = await open(cols, 30, c);
-        await seen("overtime");
+        await seen("Settings");
         await sleep(100);
         return app.frameMs();
       };

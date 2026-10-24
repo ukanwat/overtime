@@ -167,6 +167,13 @@ export function linkify(text: string, links: { label: string; target: string; ki
   return out.replace(/\u0000(\d+)\u0000/g, (_, n) => slots[Number(n)]);
 }
 
+/** A message's links, each target once, leaving out files it also sent (those show as files below it). */
+function ownLinks(m: Message): NonNullable<Message["links"]> {
+  const files = new Set((m.attachments ?? []).map((a) => a.path));
+  const seen = new Set<string>();
+  return (m.links ?? []).filter((l) => !files.has(l.target) && !seen.has(l.target) && seen.add(l.target));
+}
+
 /** How Markdown from agents looks: quiet, readable in any theme, one accent colour. */
 const MD_THEME: MarkdownTheme = {
   heading: (t) => bold(t),
@@ -1309,7 +1316,7 @@ export class App implements Component {
 
   /** Everything Ctrl+L steps through: each message's links, then its files, in order. */
   private targets(): string[] {
-    return this.messages.flatMap((m) => [...(m.links ?? []).map((l) => l.target), ...(m.attachments ?? []).map((x) => x.path)]);
+    return this.messages.flatMap((m) => [...ownLinks(m).map((l) => l.target), ...(m.attachments ?? []).map((x) => x.path)]);
   }
 
   /** Steps from the newest link backwards, since the newest is what you usually want. */
@@ -2278,7 +2285,7 @@ export class App implements Component {
         const answered = asked ? `answered ${cut(`"${shortQuestion(asked)}"`, Math.max(10, w - 25))}` : "answered";
         body.push(row(spread(m.replyTo ? muted(answered) : "", muted(stamp(m.t)) + " ", w - 5)));
         // The words one space past the bar, as in every other kind of message.
-        if (m.text) for (const l of paras(m.text, w - 7)) body.push(row(l));
+        if (m.text) for (const l of paras(linkify(m.text, m.links), w - 7)) body.push(row(l));
         t = this.pushExtras(m, body, bodyHits, w - 2, t, row);
         body.push(row(""), "");
       } else if (m.kind === "question") {
@@ -2472,19 +2479,24 @@ export class App implements Component {
 
   /** A message's links, then its files (with an inline preview for images where the terminal can show one). */
   private pushExtras(m: Message, body: Line[], hits: { line: number; act: () => void }[], w: number, t: number, wrapLine: (s: string) => string): number {
-    // Links are clickable where they're written, and also listed under the message, paths and web
-    // links alike, so they're easy to find and open.
-    if (m.links?.length) body.push(wrapLine(""));
-    for (const l of m.links ?? []) {
-      const idx = t++;
+    // Links are clickable where they're written, so those aren't listed again. Listed under the message:
+    // links it doesn't spell out (a question's PR, say), and the one picked with Ctrl+L, so Enter has
+    // something to point at.
+    const links = ownLinks(m);
+    const written = Object.entries(m).filter(([k, v]) => k !== "links" && typeof v === "string" || Array.isArray(v) && k === "options").map(([, v]) => String(v)).join("\n");
+    let gap = false;
+    links.forEach((l, i) => {
+      const idx = t + i;
+      if (idx !== this.linkIdx && written.includes(l.label)) return;
+      if (!gap) body.push(wrapLine("")), (gap = true);
       const url = l.kind === "url" ? l.target : pathToFileURL(l.target).href;
       const label = l.kind === "url" ? l.label : tilde(l.label);
-      const target = l.target;
-      hits.push({ line: body.length, act: () => this.openLink(target) });
+      hits.push({ line: body.length, act: () => this.openLink(l.target) });
       if (idx === this.linkIdx) this.linkLine = body.length;
       // The picked one keeps "Enter opens" in view by shortening a long path rather than the hint.
       body.push(wrapLine(idx === this.linkIdx ? inverse(` ↗ ${cut(label, Math.max(10, w - 26))} `) + muted("  Enter opens") : accent(`↗ ${link(url, underline(label))}`)));
-    }
+    });
+    t += links.length;
     for (const att of m.attachments ?? []) {
       const idx = t++;
       const icon = att.kind === "image" ? "🖼" : att.kind === "folder" ? "🗀" : "📎";
