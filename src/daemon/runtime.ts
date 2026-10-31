@@ -59,8 +59,11 @@ export function limitHold(hits: string[] | undefined, now = Date.now()): Date | 
  * it's back soon after the person signs in. A check costs nothing: the backend refuses before any model runs.
  */
 const SIGNIN_RETRY_MS = process.env.OVERTIME_FAST_RETRY ? [500, 1_000, 2_000] : [30_000, 60_000, 2 * 60_000, 5 * 60_000];
-/** Sign-in failures in a row before the person is told (about a minute and a half): a moment's isn't worth an alarm. */
-const SIGNIN_ALERT_AFTER = 3;
+/**
+ * Sign-in failures in a row before the person is told (about eight minutes): a moment's isn't worth an alarm.
+ * A Mac waking from sleep can keep the keychain locked for a few minutes, failing every agent at once.
+ */
+const SIGNIN_ALERT_AFTER = 5;
 /** How long a helper waits before retrying after a passing provider problem (tests shorten it). */
 const HELPER_RETRY_MS = process.env.OVERTIME_FAST_RETRY ? [200, 400] : [60_000, 5 * 60_000];
 
