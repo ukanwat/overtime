@@ -29,7 +29,7 @@ import {
   type Keybinding,
   fuzzyFilter,
 } from "@earendil-works/pi-tui";
-import { ensureDaemon, isDaemonGone, type DaemonClient } from "../daemon/client.js";
+import { DaemonTimeoutError, ensureDaemon, isDaemonGone, type DaemonClient } from "../daemon/client.js";
 import type { AgentSummary } from "../daemon/control.js";
 import { validateName } from "../agent/agent.js";
 import { paths } from "../paths.js";
@@ -623,6 +623,8 @@ export class App implements Component {
   /** What you'd started writing (and attaching) to each agent, kept while you look at another one. */
   private drafts = new Map<string | null, { text: string; pending: PendingAttachment[] }>();
   connected = true;
+  /** Since when the app's own refreshes have gone unanswered (the daemon is there but slow), or null. */
+  slowSince: number | null = null;
   live = new Map<string, LiveState>();
   private hits: Hit[] = [];
   /** Screen rows the two panes take (from the top edge down to the message box), as last drawn. */
@@ -792,8 +794,12 @@ export class App implements Component {
       }
       if (!this.connected) this.say("Reconnected.", "ok");
       this.connected = true;
+      this.slowSince = null;
     } catch (e) {
       if (isDaemonGone(e)) this.connected = false;
+      // A refresh you didn't ask for that the daemon was too slow to answer: no error, the next one tries
+      // again, and the footer says so only if it stays slow.
+      else if (e instanceof DaemonTimeoutError) this.slowSince ??= Date.now();
       else this.say(friendly(e), "err");
     } finally {
       this.tui.requestRender();
@@ -2963,6 +2969,7 @@ export class App implements Component {
 
   private renderFooter(w: number): string {
     if (!this.connected && !this.flash) return ` ${red("✗")} ${red("Can't reach the background process. Reconnecting…")}`;
+    if (this.slowSince && !this.flash) return ` ${muted(`Overtime's background process is slow to answer (since ${stamp(new Date(this.slowSince).toISOString())}). Still trying…`)}`;
     const offline = this.agents[0]?.offlineSince;
     if (offline && !this.flash) return ` ${red("✗")} ${red(`No internet connection since ${stamp(offline)}.`)} ${muted("Your agents wait, and carry on by themselves once it's back.")}`;
     if (this.flash) {

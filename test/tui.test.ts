@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fakeHome, until } from "./helpers.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { FakeClient, TestTerminal, fakeData } from "./tui-fake.js";
+import { DaemonTimeoutError } from "../src/daemon/client.js";
 
 fakeHome();
 const { Runtime } = await import("../src/daemon/runtime.js");
@@ -587,6 +588,29 @@ describe("terminal app, with a scripted daemon", () => {
     await sleep(100);
     expect(c.calls.some((x) => x.method === "set")).toBe(false);
     expect(await t.screen()).toContain("› Other model");
+  });
+
+  it("says nothing alarming when a refresh it did by itself goes unanswered, and clears the note once the daemon answers", async () => {
+    const c: any = new FakeClient();
+    const call = c.call.bind(c);
+    let slow = false;
+    c.call = async (m: string, p: any) => {
+      if (slow && m === "agents") throw new DaemonTimeoutError(`The Overtime daemon didn't answer "agents" in 30s.`);
+      return call(m, p);
+    };
+    const { t, app, seen } = await open(120, 36, c);
+    await seen("Merge the dependency fix?");
+    slow = true;
+    await app.refresh();
+    app.tui.requestRender();
+    await seen("slow to answer");
+    const s = await t.screen();
+    expect(s).not.toContain("busy and didn't answer");
+    expect(s).toContain("Still trying");
+    slow = false;
+    await app.refresh();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await t.screen()).not.toContain("slow to answer");
   });
 
   it("won't make a new agent on a backend that isn't installed, and Esc goes back to its name", async () => {
