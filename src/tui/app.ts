@@ -623,6 +623,8 @@ export class App implements Component {
   /** What you'd started writing (and attaching) to each agent, kept while you look at another one. */
   private drafts = new Map<string | null, { text: string; pending: PendingAttachment[] }>();
   connected = true;
+  /** The only agents this window lists (overtime show), or null for all of them. */
+  only: Set<string> | null = null;
   /** Since when the app's own refreshes have gone unanswered (the daemon is there but slow), or null. */
   slowSince: number | null = null;
   live = new Map<string, LiveState>();
@@ -705,6 +707,10 @@ export class App implements Component {
     return cleanDeep(await this.c.call<T>(method, params, timeout));
   }
 
+  private listed(all: AgentSummary[]): AgentSummary[] {
+    return this.only ? all.filter((a) => this.only!.has(a.name)) : all;
+  }
+
   /** Refresh from the daemon. Calls during a refresh wait for a fresh one, so callers always see current data. */
   refresh(): Promise<void> {
     if (this.inflight) {
@@ -723,7 +729,7 @@ export class App implements Component {
 
   private async doRefresh(): Promise<void> {
     try {
-      this.agents = (await this.get<AgentSummary[]>("agents")) ?? [];
+      this.agents = this.listed((await this.get<AgentSummary[]>("agents")) ?? []);
       if (!this.started) {
         // First load: open on the agent that needs you, else the first one.
         this.started = true;
@@ -1405,7 +1411,8 @@ export class App implements Component {
     if (this.overlay === o) this.overlay = null;
     const name = d.name;
     this.input.setValue("");
-    this.agents = (await this.get<AgentSummary[]>("agents")) ?? [];
+    this.only?.add(name); // one you make here is one you want to see
+    this.agents = this.listed((await this.get<AgentSummary[]>("agents")) ?? []);
     this.sel = Math.max(0, this.agents.findIndex((a) => a.name === name));
     this.selName = name;
     this.loadedFor = "";
@@ -3076,6 +3083,8 @@ export interface AppOptions {
   mouse?: boolean;
   /** How text is put on the system clipboard (tests replace this). */
   clipboard?: (text: string) => Promise<boolean> | boolean;
+  /** List only these agents (overtime show): the others stay as they are, just not on this screen. */
+  only?: string[];
 }
 
 export async function runApp(o: AppOptions = {}): Promise<{ app: App; tui: TuiAltScreen; stop: () => void }> {
@@ -3111,6 +3120,7 @@ export async function runApp(o: AppOptions = {}): Promise<{ app: App; tui: TuiAl
     (o.onQuit ?? (() => process.exit(0)))();
   }, opener);
   if (o.clipboard) app.clipboard = o.clipboard;
+  if (o.only) app.only = new Set(o.only);
   keepSelectionInPane(tui, app);
   tui.addChild(app);
   tui.setFocus(app);

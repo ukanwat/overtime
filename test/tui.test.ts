@@ -414,6 +414,19 @@ describe("terminal app, with a scripted daemon", () => {
     expect((await t.cell(20, other)).bgMode).toBe(0);
   });
 
+  it("lists only the agents you asked for with overtime show, and the rest stay as they are", async () => {
+    const t = new TestTerminal(120, 36);
+    const c = new FakeClient();
+    const r = await runApp({ terminal: t as any, client: c as any, onQuit: () => {}, only: ["game-builder"] });
+    stops.push(r.stop);
+    await seer(t)("Harbour blockout done");
+    const s = await t.screen();
+    expect(s).toContain("game-builder");
+    expect(s).not.toContain("repo-keeper");
+    expect(s).not.toContain("inbox-triage");
+    expect(c.calls.some((x) => x.method === "stop")).toBe(false);
+  });
+
   it("formats a message between agents as Markdown, like the agent's own", async () => {
     const c = new FakeClient();
     const msgs = c.data.messages["repo-keeper"];

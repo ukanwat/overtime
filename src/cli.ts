@@ -45,7 +45,7 @@ function table(rows: string[][], head?: string[]): void {
 
 function HELP(): string {
   const sections: [string, [string, string][]][] = [
-    ["Start here", [["overtime", "open the live app"]]],
+    ["Start here", [["overtime", "open the live app"], ["overtime show <name>…", "open it with only these agents listed (for this window: sharing your screen)"]]],
     [
       "Agents",
       [
@@ -278,7 +278,7 @@ function parseSettings(args: string[]): Record<string, unknown> {
 
 // ---------- commands ----------
 
-const KNOWN = ["new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive"];
+const KNOWN = ["show", "new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive"];
 
 /** What may be run from inside an agent (its shell carries OVERTIME_AGENT): reading only. */
 const AGENT_OK = ["help", "--help", "-h", "version", "--version", "-v", "ls", "list", "messages", "settings", "models"];
@@ -341,6 +341,15 @@ async function main() {
   const need = (v: string | undefined, usage: string): string => v || fail("Missing an argument.", `Usage: ${usage}`);
   try {
     switch (cmd) {
+      case "show": {
+        if (!rest.length) fail("Missing an argument.", "Usage: overtime show <name>…");
+        const agents: AgentSummary[] = await call("agents");
+        for (const name of rest) if (!agents.some((x) => x.name === name)) fail(`No agent called "${name}".`, "See your agents with: overtime ls");
+        c.close();
+        const { runApp } = await import("./tui/app.js");
+        await runApp({ only: rest });
+        return;
+      }
       case "new": {
         const name = need(rest[0], "overtime new <name> [backend=…] [model=…] [budget=…]");
         const err = validateName(name);
