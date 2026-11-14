@@ -414,6 +414,19 @@ describe("terminal app, with a scripted daemon", () => {
     expect((await t.cell(20, other)).bgMode).toBe(0);
   });
 
+  it("formats a message between agents as Markdown, like the agent's own", async () => {
+    const c = new FakeClient();
+    const msgs = c.data.messages["repo-keeper"];
+    msgs.push({ id: "x1", t: new Date().toISOString(), from: "agent", kind: "agent-message", fromAgent: "repo-keeper", toAgent: "game-builder", text: "The build is **green** now:\n- harbour assets merged\n\nRun `git fetch` first." } as any);
+    const { t, seen } = await open(120, 60, c);
+    await seen("harbour assets merged");
+    const s = await t.screen();
+    expect(s).toContain("The build is green now:");
+    expect(s).toContain("Run git fetch first.");
+    expect(s).not.toContain("**green**");
+    expect(s).not.toContain("`git fetch`");
+  });
+
   it("lines up the left rule of every kind of message in one column, unbroken down each message", async () => {
     const c = new FakeClient();
     const msgs = c.data.messages["repo-keeper"];

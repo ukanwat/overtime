@@ -2535,7 +2535,8 @@ export class App implements Component {
           if (body.length && body.at(-1) !== "") body.push("");
           body.push(`  ${muted(bold(`${m.fromAgent} → ${m.toAgent}`))}  ${muted(stamp(m.t))}${muted("  · between agents")}`);
           const ind = (s: string) => "  " + faint("│") + " " + s;
-          for (const l of paras(linkify(muted(m.text), m.links), inner)) body.push(ind(l));
+          // Formatted like the agent's own messages (Markdown), so the two never read as different kinds of text.
+          for (const l of markdownLines(m.text, inner)) body.push(ind(linkify(l, m.links)));
         } else if (m.kind === "alert") {
           const line = (s: string) => `  ${red("┃")} ${s}`;
           if (body.length && body.at(-1) !== "") body.push("");
