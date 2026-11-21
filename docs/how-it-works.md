@@ -38,10 +38,10 @@ Existing explicit global or agent limits stay as configured, including an explic
 an agent's token cap, or `tokens=7m` for a custom cap. Off is stored explicitly rather than resetting
 to the global default. Other settings keep their existing reset behavior.
 
-**Claude keeps its session through compaction.** By default, Overtime asks Claude to use a 200,000-token
-auto-compaction window, capped at the model's own window. Claude reserves space within that window
-for summarising the conversation, then continues the same session from its summary. This limits how
-much history a long-lived agent carries into later cold-cache requests. An explicit inherited
+**Claude keeps its session through compaction.** By default, Overtime asks Claude to use a 1,000,000-token
+auto-compaction window, capped at the model's own window, so a 1M model compacts only when it's
+nearly full. Claude reserves space within that window for summarising the conversation, then
+continues the same session from its summary. An explicit inherited
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` keeps the person's policy instead.
 Compaction itself still reads the old history, so the first compaction of an already huge session
 can be expensive; the window is a trigger, not a hard cap on each request's size.

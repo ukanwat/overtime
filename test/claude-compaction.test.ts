@@ -10,11 +10,11 @@ import { isCompaction } from "../src/runtime/turn.js";
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Claude compaction policy", () => {
-  it("bounds the native window without changing the parent's environment", async () => {
+  it("uses the whole 1M native window without changing the parent's environment", async () => {
     vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "");
     vi.stubEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "");
     expect(await isolationEnv("claude", "unused")).toEqual({
-      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
     });
     expect(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("");
     expect(await isolationEnv("gemini", "unused")).toEqual({});

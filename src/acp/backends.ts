@@ -114,11 +114,11 @@ export async function isolationEnv(backend: string, agentMeta: string): Promise<
   if (backend === "claude") return {
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     // Native compaction keeps the session (and its summary) instead of resetting the agent.
-    // Bound cold-resume history on 1M models; Claude caps this window to smaller models
-    // and reserves room for its summary. Respect an explicit compaction policy in the
-    // inherited environment, including percentage-only policies.
+    // Let it use a 1M model's whole window; Claude caps this to smaller models and reserves
+    // room for its summary. Respect an explicit compaction policy in the inherited
+    // environment, including percentage-only policies.
     ...(!process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW && !process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
-      ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" }
+      ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" }
       : {}),
   };
   if (backend !== "codex") return {};
