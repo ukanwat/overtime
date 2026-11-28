@@ -427,6 +427,47 @@ describe("terminal app, with a scripted daemon", () => {
     expect(c.calls.some((x) => x.method === "stop")).toBe(false);
   });
 
+  it("shows your message at once, sending…, while a slow daemon takes it", async () => {
+    const c = new FakeClient();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const call = c.call.bind(c);
+    c.call = async (method: string, params: any = {}) => {
+      if (method === "send") await held;
+      return call(method, params);
+    };
+    // No open question, so what's typed goes in the message box.
+    c.data.messages["repo-keeper"] = c.data.messages["repo-keeper"].filter((m: any) => m.kind !== "question");
+    const { t, seen } = await open(120, 40, c);
+    await seen("CI is green again on main");
+    t.type("Ship the harbour build tonight");
+    t.press("\r");
+    await seen("Ship the harbour build tonight");
+    expect(await t.screen()).toContain("sending…");
+    release();
+    await until(async () => !(await t.screen()).includes("sending…"), 5000, "sending… gone");
+    expect(await t.screen()).toContain("Ship the harbour build tonight");
+  });
+
+  it("says Loading… rather than no messages while an agent's conversation loads", async () => {
+    const c = new FakeClient();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const call = c.call.bind(c);
+    c.call = async (method: string, params: any = {}) => {
+      if (method === "messages") await held;
+      return call(method, params);
+    };
+    const t = new TestTerminal(120, 40);
+    const seen = seer(t);
+    const opening = runApp({ terminal: t as any, client: c as any, onQuit: () => {} });
+    await seen("Loading…");
+    expect(await t.screen()).not.toContain("No messages with");
+    release();
+    stops.push((await opening).stop);
+    await seen("Merge the dependency fix?");
+  });
+
   it("formats a message between agents as Markdown, like the agent's own", async () => {
     const c = new FakeClient();
     const msgs = c.data.messages["repo-keeper"];

@@ -86,6 +86,8 @@ let TOP = 1;
 const SHORT = 20;
 /** A quiet gap (minutes) after which the agent's name is shown again above its next message. */
 const REGROUP_MIN = 10;
+/** The id of a message of yours shown before the daemon has it. */
+const SENDING = "sending-";
 
 const sep = faint("  ·  ");
 const keyHint = (k: string, label: string) => `${k} ${muted(label)}`;
@@ -671,6 +673,10 @@ export class App implements Component {
   /** How soon (ms) something drawn in the last frame changes by itself: a state glyph. Infinity if nothing does. */
   private motion = Infinity;
   private loadedFor = "";
+  /** Each agent's latest messages as last loaded, shown at once when you come back to it while the fresh ones load. */
+  private seen = new Map<string, { messages: Message[]; hasMore: boolean }>();
+  /** Messages you sent that the daemon hasn't taken yet, by agent: they stay at the bottom through refreshes. */
+  private outbox: { name: string; m: Message }[] = [];
   private started = false;
   /** The selected agent's name (null: the "+ New agent" row). */
   private selName: string | null = null;
@@ -783,6 +789,8 @@ export class App implements Component {
           this.messages = fresh;
           this.hasMore = more;
         }
+        const out = this.outbox.filter((o) => o.name === a.name).map((o) => o.m);
+        if (out.length) this.messages = [...this.messages, ...out];
         // Its skills, for the / menu: when the agent changes, and every half minute (it may add some).
         if (this.skillsFor !== a.name || Date.now() - this.skillsAt > 30_000) {
           this.skills = (await this.get<SkillInfo[]>("skills", { name: a.name }).catch(() => null)) ?? [];
@@ -790,6 +798,7 @@ export class App implements Component {
           this.skillsAt = Date.now();
         }
         this.loadedFor = a.name;
+        this.seen.set(a.name, { messages: this.messages, hasMore: this.hasMore });
         if (this.overlay?.kind === "settings" && !this.overlay.editing) await this.loadSettings(this.overlay);
       } else {
         this.messages = [];
@@ -1101,7 +1110,9 @@ export class App implements Component {
       const draft = this.drafts.get(this.selName);
       this.input.setValue(draft?.text ?? "");
       this.pending = draft?.pending ?? [];
-      this.messages = [];
+      const seen = this.selName ? this.seen.get(this.selName) : undefined;
+      this.messages = seen?.messages ?? [];
+      this.hasMore = seen?.hasMore ?? false;
       this.loadedFor = "";
       this.scroll = Number.MAX_SAFE_INTEGER;
       this.linkIdx = -1;
@@ -1346,14 +1357,23 @@ export class App implements Component {
     const sent = this.pending;
     this.input.setValue("");
     this.pending = [];
+    // It shows in the conversation at once, "sending…" until the daemon has it; the refresh after puts the real one in its place.
+    const shown: Message = { id: `${SENDING}${Date.now()}`, t: new Date().toISOString(), from: "you", kind: "message", text: text || sent.map((p) => p.path).join("\n") };
+    this.outbox.push({ name: a.name, m: shown });
+    if (this.loadedFor === a.name) this.messages = [...this.messages, shown];
+    this.scroll = Number.MAX_SAFE_INTEGER;
+    this.anchor = "last";
     this.tui.requestRender();
     try {
       await this.c.call("send", sent.length ? { name: a.name, text, attachments: sent.map((p) => p.path) } : { name: a.name, text });
     } catch (e) {
       // Put it back, so nothing typed is ever lost to an error.
+      this.messages = this.messages.filter((m) => m !== shown);
       this.input.setValue(text);
       this.pending = sent;
       throw e;
+    } finally {
+      this.outbox = this.outbox.filter((o) => o.m !== shown);
     }
     this.scroll = Number.MAX_SAFE_INTEGER;
     await this.refresh();
@@ -2434,7 +2454,7 @@ export class App implements Component {
 
     // Laying out the whole conversation is the costly part of a frame, and frames come 10 a second while an
     // agent works (for the spinners): lay it out again only when something it shows has changed.
-    const key = [a.name, w, this.hasMore, this.linkIdx, this.images.size, new Date().toDateString(), accent("·"), hasTints()].join("\u0000");
+    const key = [a.name, this.loadedFor === a.name, w, this.hasMore, this.linkIdx, this.images.size, new Date().toDateString(), accent("·"), hasTints()].join("\u0000");
     const cached = this.layout?.messages === this.messages && this.layout.key === key ? this.layout : null;
     if (cached) {
       body.push(...cached.body);
@@ -2446,7 +2466,7 @@ export class App implements Component {
       this.linkLine = -1;
       this.msgLine.clear();
       if (this.hasMore) body.push(muted("   ↑ older messages: ⇧↑ at the top loads them"), "");
-      if (!this.messages.length) body.push("", muted(`   No messages with ${a.name} yet.`));
+      if (!this.messages.length) body.push("", muted(this.loadedFor === a.name ? `   No messages with ${a.name} yet.` : "   Loading…"));
 
       for (const m of this.messages) {
         if (m.closes) continue; // a question's withdrawal or dismissal shows on the question itself
@@ -2474,7 +2494,7 @@ export class App implements Component {
           // An answer says which question it was for: several can be open, and others may have come in between.
           const asked = m.replyTo ? this.messages.find((x) => x.id === m.replyTo) : undefined;
           const answered = asked ? `answered ${cut(`"${shortQuestion(asked)}"`, Math.max(10, w - 25))}` : "answered";
-          body.push(row(spread(m.replyTo ? muted(answered) : "", muted(stamp(m.t)) + " ", w - 5)));
+          body.push(row(spread(m.replyTo ? muted(answered) : "", muted(m.id.startsWith(SENDING) ? "sending…" : stamp(m.t)) + " ", w - 5)));
           // The words one space past the bar, as in every other kind of message.
           if (m.text) for (const l of paras(linkify(m.text, m.links), w - 7)) body.push(row(l));
           t = this.pushExtras(m, body, bodyHits, w - 2, t, row);
