@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { readdir, rename, rm } from "node:fs/promises";
+import { readdir, rename, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { paths } from "../paths.js";
 import { appendJsonl, newId, readJson, readJsonl, trimJsonl, writeJson } from "../fsutil.js";
@@ -62,6 +62,14 @@ export function extractLinks(text: string, baseDir: string): Link[] | undefined 
 }
 
 /** All of Overtime's bookkeeping for one agent. Every write is serialised per agent and atomic. */
+/**
+ * What the agent list needs from a conversation (its open questions, which messages count as unread),
+ * kept while messages.jsonl is unchanged: the app asks for every agent's list every few seconds, and
+ * reading every conversation in full each time is what made it slow to answer.
+ */
+type Digest = { size: number; mtimeMs: number; open: Message[]; ids: string[]; counts: boolean[] };
+const digests = new Map<string, Digest>();
+
 export class Store {
   constructor(readonly agent: string) {}
 
@@ -154,9 +162,27 @@ export class Store {
     return (await this.messages()).find((m) => m.id === id) ?? null;
   }
 
+  private async digest(): Promise<Digest> {
+    await this.migrateThreads();
+    const path = this.p("messages.jsonl");
+    const st = await stat(path).catch(() => null);
+    const kept = digests.get(path);
+    if (kept && st && kept.size === st.size && kept.mtimeMs === st.mtimeMs) return kept;
+    const all = await this.messages();
+    const d: Digest = {
+      size: st?.size ?? 0,
+      mtimeMs: st?.mtimeMs ?? 0,
+      open: all.filter((m) => m.kind === "question" && !m.answer),
+      ids: all.map((m) => m.id),
+      counts: all.map((m) => m.from !== "you" && m.kind !== "agent-message"),
+    };
+    if (st) digests.set(path, d);
+    return d;
+  }
+
   /** Questions the person hasn't answered yet, newest last. */
   async openQuestions(): Promise<Message[]> {
-    return (await this.messages()).filter((m) => m.kind === "question" && !m.answer);
+    return structuredClone((await this.digest()).open);
   }
 
   /** Add a message to the conversation. */
@@ -178,10 +204,10 @@ export class Store {
 
   /** How many messages from the agent (or Overtime) the person hasn't seen. Messages between agents don't count. */
   async unread(): Promise<number> {
-    const all = await this.messages();
+    const d = await this.digest();
     const { lastReadId } = await this.conversation();
-    const from = lastReadId ? all.findIndex((m) => m.id === lastReadId) + 1 : 0;
-    return all.slice(from).filter((m) => m.from !== "you" && m.kind !== "agent-message").length;
+    const from = lastReadId ? d.ids.indexOf(lastReadId) + 1 : 0;
+    return d.counts.slice(from).filter(Boolean).length;
   }
 
   /** Mark everything up to `upTo` (default: the newest message) as seen. Never moves backwards. */

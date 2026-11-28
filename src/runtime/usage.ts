@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { paths } from "../paths.js";
 import { appendJsonl, readJson, readJsonl, trimJsonl, writeJson } from "../fsutil.js";
@@ -75,9 +76,22 @@ function sameLocalDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+/** Usage rows read before, kept while the file is unchanged: the agent list asks for every agent's often. */
+const usageRead = new Map<string, { size: number; mtimeMs: number; rows: TurnUsage[] }>();
+
+async function usageRows(agent: string): Promise<TurnUsage[]> {
+  const path = usagePath(agent);
+  const st = await stat(path).catch(() => null);
+  const kept = usageRead.get(path);
+  if (kept && st && kept.size === st.size && kept.mtimeMs === st.mtimeMs) return kept.rows;
+  const rows = await readJsonl<TurnUsage>(path);
+  if (st) usageRead.set(path, { size: st.size, mtimeMs: st.mtimeMs, rows });
+  return rows;
+}
+
 /** Today's totals for one agent (local day), from what backends reported. */
 export async function usageToday(agent: string, now = new Date(), kind?: string): Promise<{ usd: number; costReported: boolean; tokens: number; tokensReported: boolean; turns: number }> {
-  const rows = (await readJsonl<TurnUsage>(usagePath(agent))).filter((r) => sameLocalDay(new Date(r.t), now) && (!kind || r.kind === kind));
+  const rows = (await usageRows(agent)).filter((r) => sameLocalDay(new Date(r.t), now) && (!kind || r.kind === kind));
   let usd = 0;
   let costReported = false;
   let tokens = 0;
