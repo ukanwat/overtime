@@ -114,6 +114,16 @@ describe("a backend that isn't signed in", () => {
     await until(async () => (await loadAgent("waiter")).state.signedOut == null && (await rt.store("waiter").inbox()).length === 0, 60_000, "waiter woke");
   });
 
+  it("is tried again at once when moved to another backend, not at its next check", async () => {
+    await employ("mover");
+    // Waiting on a backend that never signs in here (as Gemini CLI does for a personal Google account).
+    await updateState("mover", { signedOut: { backend: "gone", since: new Date().toISOString(), tries: 5 }, lastError: "gone: Authentication required" });
+    await rt.store("mover").setWake(new Date(Date.now() + 3600_000), "retry after an error: gone: Authentication required");
+    await rt.store("mover").pushInbox({ type: "monitor", text: "MOVER fired" });
+    await rt.setAgentSettings("mover", { backend: "fake" });
+    await until(async () => (await loadAgent("mover")).state.signedOut == null && (await rt.store("mover").inbox()).length === 0, 60_000, "retried on the new backend");
+  });
+
   it("is tried again at once by a fresh daemon (opening the app restarts one stuck on sign-in)", async () => {
     await employ("restarted");
     await updateState("restarted", { signedOut: { backend: "fake", since: new Date().toISOString(), tries: 5 }, lastError: "fake: Authentication required" });

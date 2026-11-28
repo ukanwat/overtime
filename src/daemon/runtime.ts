@@ -2135,6 +2135,11 @@ export class Runtime extends EventEmitter implements ToolHost {
       model: patch.backend && patch.model === undefined ? null : patch.model,
     });
     this.log(`[${name}] settings changed: ${JSON.stringify(patch)}`);
+    // Waiting for a backend to be signed in, and moved to another one: try the new one now, not at the next check.
+    const now = await loadAgent(name);
+    if (patch.backend && now.state.signedOut && now.state.signedOut.backend !== patch.backend && now.state.status !== "stopped") {
+      await this.store(name).setWake(new Date(), `retry: moved from ${now.state.signedOut.backend} to ${patch.backend}`);
+    }
     // Watches run under the protection they started with: restart them so a change applies to them too.
     if (patch.protect !== undefined || patch.workspace !== undefined) {
       this.monitors.stopAgent(name);
