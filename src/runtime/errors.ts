@@ -157,7 +157,8 @@ export function needsPerson(e: unknown, backend: string, agent: string): string 
   const signIn: Record<string, string> = {
     claude: "Open a terminal, run `claude`, and sign in",
     codex: "Open a terminal and run `codex login`",
-    gemini: "Open a terminal, run `gemini`, and sign in",
+    antigravity: "Open a terminal, run `agy`, and sign in with Google",
+    gemini: "Open a terminal, run `gemini`, and sign in with a Gemini API key (Gemini CLI no longer takes a personal Google account: for that, switch the agent to antigravity)",
     opencode: "Open a terminal and run `opencode auth login`",
     pi: "Open a terminal, run `pi`, and sign in with /login (an account, or an API key such as OpenRouter's)",
   };

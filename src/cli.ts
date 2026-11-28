@@ -529,7 +529,9 @@ async function main() {
           }
           print(bold(b));
           if (!models?.length) print(gray("  doesn't list its models; its default is used"));
-          for (const m of models ?? []) print(`  ${fit(m.id, 26)}${m.name && m.name !== m.id ? gray(m.name) : ""}`);
+          // Ids are typed back in `overtime set`, so never cut one short: the column fits the longest.
+          const w = Math.max(26, ...(models ?? []).map((m) => m.id.length + 2));
+          for (const m of models ?? []) print(`  ${m.id.padEnd(w)}${m.name && m.name !== m.id ? gray(m.name) : ""}`);
           print();
         }
         print(gray("Choose one with: overtime set <name> backend=<backend> model=<id>"));

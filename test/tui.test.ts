@@ -723,6 +723,7 @@ describe("terminal app, with a scripted daemon", () => {
     t.press(KEY.enter);
     await seen("tui3 runs on");
     t.press(KEY.down); // claude → codex
+    t.press(KEY.down); // → antigravity
     t.press(KEY.down); // → gemini, not installed
     t.press(KEY.enter);
     await seen("gemini isn't installed");

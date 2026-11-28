@@ -25,7 +25,7 @@
 Overtime runs agents that keep working without you. Brief one once, in plain words: it plans, does
 the work, keeps its own notes, wakes itself when something happens, splits big jobs across helpers,
 and messages you only when something is yours to decide. It has no model of its own: it drives the
-coding agents you already use (Claude, Codex, Gemini CLI, OpenCode, Pi, anything that speaks
+coding agents you already use (Claude, Codex, Antigravity, Gemini CLI, OpenCode, Pi, anything that speaks
 [ACP](https://agentclientprotocol.com)).
 
 ## Quick start
@@ -80,7 +80,7 @@ is in [`examples/open-world-game`](examples/open-world-game).
 
 ## Status
 
-Early. Claude is the backend tested most; Codex and Gemini are wired up through their ACP adapters
+Early. Claude is the backend tested most; Codex, Antigravity and Gemini are wired up through their ACP adapters
 and need wider testing. Later: answering from your phone, quiet-time tidying, a morning standup,
 sharing agents, and running Overtime on a server for around-the-clock watches.
 

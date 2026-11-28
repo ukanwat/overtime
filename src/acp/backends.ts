@@ -18,12 +18,13 @@ export interface BackendCommand {
 const require = createRequire(import.meta.url);
 
 /** Built-in backends: any other ACP agent can be added under customBackends in settings.json. */
-export const BUILTIN_BACKENDS = ["claude", "codex", "gemini", "opencode", "pi"];
+export const BUILTIN_BACKENDS = ["claude", "codex", "antigravity", "gemini", "opencode", "pi"];
 
 /** What to install when a built-in backend's command isn't there. */
 const INSTALL: Record<string, string> = {
   codex: "npx (comes with Node.js), and sign in to Codex once with `npx @openai/codex login`",
-  gemini: "Gemini CLI: npm install -g @google/gemini-cli, then run `gemini` once to sign in",
+  antigravity: "Antigravity CLI from https://antigravity.google, then run `agy` once to sign in",
+  gemini: "Gemini CLI: npm install -g @google/gemini-cli, then run `gemini` once to sign in (it takes a Gemini API key; personal Google accounts now use antigravity)",
   opencode: "OpenCode: brew install sst/tap/opencode (or npm install -g opencode-ai), then `opencode auth login`",
   pi: "pi: npm install -g @earendil-works/pi-coding-agent, then run `pi` once and sign in with /login",
 };
@@ -59,6 +60,9 @@ export async function backendCommand(name: string): Promise<BackendCommand> {
     }
     case "codex":
       return { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp"] };
+    case "antigravity":
+      // Google's successor to Gemini CLI, and the one that takes a personal Google account.
+      return { command: "agy", args: ["acp"] };
     case "gemini":
       // Gemini CLI renamed --experimental-acp to --acp; an older version exits on the new flag, and
       // then the old one is tried (see AcpSession.open).
@@ -80,7 +84,7 @@ export async function backendMissing(name: string): Promise<string | null> {
   if (name === "claude") return null;
   if (!BUILTIN_BACKENDS.includes(name)) return `Unknown backend "${name}".`;
   if (name === "pi") return piMissing();
-  return onPath(name === "codex" ? "npx" : name) ? null : `${name} isn't installed. Install ${INSTALL[name]}.`;
+  return onPath(name === "codex" ? "npx" : name === "antigravity" ? "agy" : name) ? null : `${name} isn't installed. Install ${INSTALL[name]}.`;
 }
 
 /** Why pi can't run here: not installed, or a version older than PI_MIN. */
@@ -101,14 +105,14 @@ function piMissing(): string | null {
  * Keeping an agent apart from the person's own setup of a backend: their personal MCP servers,
  * instructions, skills and settings. Claude gets this through its session options (see AcpSession).
  * Codex reads everything from its home folder, so each agent gets its own (CODEX_HOME), sharing only
- * the person's sign-in. Pi too, a folder for each session (see piHome). Gemini and OpenCode have no such
- * switch: they also read the person's own setup.
+ * the person's sign-in. Pi too, a folder for each session (see piHome). Antigravity, Gemini and OpenCode
+ * have no such switch: they also read the person's own setup.
  *
  * And no memory system of the backend's own: an agent keeps what it learns in its folder (memory/),
  * the same on every backend. Claude's auto-memory is off here and in its session options; Codex's
  * memories feature is off in the agent's own config (see codexMemoriesOff); Gemini's in a project
- * settings file in the agent's folder (see geminiMemoryOff). OpenCode has no memory of its own: only
- * plugins in the person's own config add one.
+ * settings file in the agent's folder (see geminiMemoryOff). Antigravity's CLI and OpenCode have no memory
+ * of their own: only plugins in the person's own config add one.
  */
 export async function isolationEnv(backend: string, agentMeta: string): Promise<Record<string, string>> {
   if (backend === "claude") return {

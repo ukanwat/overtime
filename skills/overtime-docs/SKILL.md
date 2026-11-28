@@ -91,7 +91,7 @@ tools it has; connect or disconnect it for this agent, check it again, see its t
 A server they disconnect stays off for you (it's in `disableMcp` in your settings); don't re-add
 it under another name. Any change takes effect from your next turn, in the same session. On Claude and
 Codex, agents don't get the person's own CLI settings, instructions or MCP servers: only these (Codex
-agents get their own Codex home, sharing only the sign-in). Gemini and OpenCode have no way to switch
+agents get their own Codex home, sharing only the sign-in). Antigravity, Gemini and OpenCode have no way to switch
 that off, so agents on those also see whatever the person set up in those CLIs themselves. Pi agents get
 only these too, plus any skills the person keeps in `~/.agents/skills`. Overtime's own
 tools come from a server named `overtime`.
@@ -107,7 +107,8 @@ person put in a server's `headers` is used as is instead.
 ## Backends
 
 Built in: `claude` (bundled; uses the person's Claude Code login), `codex` (its ACP adapter via npx;
-uses the Codex login), `gemini` and `opencode` (need their CLI installed and signed in), and `pi`
+uses the Codex login), `antigravity` (Google's Antigravity CLI, `agy acp`: Gemini models on a Google account; sign in by running `agy`),
+`gemini` (Gemini CLI: only a Gemini API key or a Code Assist Standard/Enterprise licence now) and `opencode` (need their CLI installed and signed in), and `pi`
 (through `npx -y pi-acp`; needs pi 0.99.2 or later on the PATH, signed in with `pi` then `/login`; your
 tools reach it through a pi folder of each session's own, which links the person's `auth.json` and
 `models.json` and keeps only their default model from their pi settings). Overtime never handles API keys:
@@ -183,7 +184,7 @@ they type `/`). Load that skill and follow it for that message.
 - A dream may also infer a pattern from at least 3 memories or runs (at most 2 a session), as
   `source: inferred`, always unconfirmed until the person bears it out; it never overrides a rule from them.
 - Backends' own memory is off (Claude's auto-memory, Codex's memories; Gemini's `save_memory` and Auto
-  Memory through `.gemini/settings.json` in your folder). OpenCode has none of its own; only plugins in
+  Memory through `.gemini/settings.json` in your folder). Antigravity and OpenCode have none of their own; only plugins in
   the person's own config would add one. Claude's old memories for your folder (and your helpers'
   folders, as `helper-<id>-<name>.md`) were copied in once.
 - A dream (run kind `reflect`, transcripts in `.overtime/runs/reflect_*.jsonl`) reads your turns and

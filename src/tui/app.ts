@@ -1931,7 +1931,7 @@ export class App implements Component {
         status = cleanDeep(await this.c.call<string[]>("backends")).map((name) => ({ name, missing: null }));
       } catch {}
     }
-    if (!status.length) status = ["claude", "codex", "gemini", "opencode", "pi"].map((name) => ({ name, missing: null }));
+    if (!status.length) status = ["claude", "codex", "antigravity", "gemini", "opencode", "pi"].map((name) => ({ name, missing: null }));
     if (!status.some((b) => b.name === a.backend)) status.unshift({ name: a.backend, missing: null });
     const backends = status.map((b) => b.name);
     const items: PickItem[] = status.map((b) => ({

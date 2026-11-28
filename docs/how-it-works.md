@@ -146,8 +146,10 @@ where you pick a backend and then one of its models, or type one by its id under
 comes from each backend through ACP, so new models appear without an Overtime update. If a backend
 won't use the model you chose, the agent runs on its default and Overtime tells you; a model name
 the backend doesn't offer is refused when you set it. Built in: `claude` (bundled, uses your Claude
-Code login), `codex` (through its ACP adapter, uses your Codex login), `gemini` and `opencode` (each
-needs its CLI installed and signed in), and `pi` (below). Any other coding CLI that speaks ACP works too: add its
+Code login), `codex` (through its ACP adapter, uses your Codex login), `antigravity` (Google's
+Antigravity CLI, `agy acp`, for Gemini models on a Google account), `gemini` (Gemini CLI, which now takes
+only a Gemini API key or a Code Assist Standard/Enterprise licence) and `opencode` (each needs its CLI
+installed and signed in), and `pi` (below). Any other coding CLI that speaks ACP works too: add its
 command under `customBackends` in `~/overtime/settings.json`, for example
 `"goose": { "command": "goose", "args": ["acp"] }`.
 
