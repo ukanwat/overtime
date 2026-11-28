@@ -13,7 +13,7 @@ import { sandboxAvailable } from "./sandbox.js";
 import { inScope, OwnWrites, writeLayers } from "./write-scope.js";
 import { answer } from "./permissions.js";
 import { clearLimit, confirmLimit, recordTurnUsage, rejectedLimits, warnedLimits, writeLimit, type TurnUsage } from "./usage.js";
-import { classify } from "./errors.js";
+import { classify, limitInWords } from "./errors.js";
 
 /** reflect: a dream, a short session Overtime runs at most once a day to keep an agent's memory/ current. */
 export type SessionKind = "main" | "chat" | "helper" | "reflect";
@@ -299,6 +299,12 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
         // rejected report, e.g. when it already knows before the request goes out). The window nearest its
         // limit (by its reported use, else the soonest to reset) is recorded as used up, so other agents on
         // this model wait too; it's tried again every 15 minutes, and lifts as soon as a turn gets through.
+        // Or it says so in its words, with when it resets.
+        const said = limitInWords(String((e as any)?.message ?? ""));
+        if (said) {
+          if (o.recordLimits !== false) await writeLimit({ backend: eff.backend, model: eff.model ?? null, status: "rejected", resetsAt: said.resetsAt ? Math.floor(said.resetsAt.getTime() / 1000) : undefined, updatedAt: new Date().toISOString() });
+          throw new UsageLimitError(eff.backend, said.resetsAt, eff.model ?? null);
+        }
         const warned = (e as any)?.data?.errorKind === "rate_limit" ? await warnedLimits(eff.backend, eff.model) : [];
         if (warned.length) {
           const w = warned.sort((a, b) => (b.utilization ?? 0) - (a.utilization ?? 0) || (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];

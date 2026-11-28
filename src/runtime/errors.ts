@@ -177,3 +177,35 @@ export function needsPerson(e: unknown, backend: string, agent: string): string 
 export function isTransient(e: unknown): boolean {
   return classify(e) === "transient";
 }
+
+/**
+ * A used-up subscription limit, in the words Claude puts in its error ("You've hit your session limit ·
+ * resets 5:10pm (Asia/Calcutta)"), for when it sends no limit report of its own: Claude gives this the
+ * same error kind as a passing rate limit. With when it resets, if it says (the next such time, in the
+ * time zone it names, else this machine's); null if the message isn't about a used-up limit.
+ */
+export function limitInWords(message: string, now = new Date()): { resetsAt: Date | null } | null {
+  if (!/\bhit your (\w+ )?limit\b/i.test(message)) return null;
+  const m = /resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i.exec(message);
+  if (!m) return { resetsAt: null };
+  const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "pm" ? 12 : 0);
+  const minute = Number(m[2] ?? 0);
+  return { resetsAt: nextWallTime(hour, minute, m[4], now) };
+}
+
+/** The next moment the clock reads hour:minute in a time zone (this machine's if none or unknown). */
+function nextWallTime(hour: number, minute: number, zone: string | undefined, now: Date): Date | null {
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  } catch {
+    fmt = new Intl.DateTimeFormat("en-US", { hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  }
+  // The zone's offset now, from how it shows this moment.
+  const p = Object.fromEntries(fmt.formatToParts(now).map((x) => [x.type, x.value]));
+  const shown = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute));
+  const offset = shown - Math.floor(now.getTime() / 60_000) * 60_000;
+  let t = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), hour, minute) - offset;
+  if (t <= now.getTime()) t += 24 * 3600_000;
+  return new Date(t);
+}
