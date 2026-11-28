@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { fakeHome, until } from "./helpers.js";
 import { paths } from "../src/paths.js";
-import { DaemonClient, ensureDaemon } from "../src/daemon/client.js";
+import { DaemonClient, ensureDaemon, restartDaemon } from "../src/daemon/client.js";
 import { takeLock } from "../src/daemon/lock.js";
 
 /** A pid that certainly belonged to a process that has ended. */
@@ -135,4 +135,21 @@ describe("opening the app over SSH on a Mac (a phone)", () => {
     await c.call("shutdown", {}, 5_000).catch(() => {});
     c.close();
   }, 120_000);
+});
+
+describe("restarting the background process", () => {
+  it("stops the running daemon cleanly and starts a fresh one with a new pid", async () => {
+    fakeHome();
+    const first = await ensureDaemon();
+    const oldPid = (await first.call<{ pid: number }>("ping")).pid;
+    first.close();
+    const res = await restartDaemon();
+    expect(res.wasRunning).toBe(true);
+    expect(res.pid).toBeTruthy();
+    expect(res.pid).not.toBe(oldPid);
+    const second = await DaemonClient.connect();
+    expect((await second.call<{ pid: number }>("ping")).pid).toBe(res.pid);
+    await second.call("shutdown", {}, 5_000).catch(() => {});
+    second.close();
+  }, 60_000);
 });

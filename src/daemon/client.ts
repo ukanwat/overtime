@@ -225,3 +225,31 @@ export async function ensureDaemon(): Promise<DaemonClient> {
   }
   throw new Error(`The Overtime daemon didn't start. See ${paths.daemonLog()}.`);
 }
+
+/**
+ * Stop the running daemon (if any), wait for it to finish cleanly, and start a fresh one in this
+ * session. Over SSH on macOS, refuses unless `force` is set so a remote restart can't drop keychain
+ * access for the backends.
+ */
+export async function restartDaemon(opts: { force?: boolean } = {}): Promise<{ pid?: number; wasRunning: boolean }> {
+  if (overSsh() && !opts.force) {
+    throw new Error("You're connected over SSH on macOS; restarting here loses keychain access so backends lose their sign-in. Run `overtime restart` on the Mac, or pass --force.");
+  }
+  let wasRunning = false;
+  try {
+    const c = await DaemonClient.connect();
+    wasRunning = true;
+    const p = await c.call<{ pid?: number }>("ping", {}, 5_000).catch(() => ({} as { pid?: number }));
+    await c.call("shutdown", {}, 5_000).catch(() => {});
+    c.close();
+    const until = Date.now() + 90_000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (p.pid ? !alive(p.pid) : await DaemonClient.connect().then((x) => (x.close(), false), () => true)) break;
+    }
+  } catch {}
+  const fresh = await ensureDaemon();
+  const info = await fresh.call<{ pid?: number }>("ping", {}, 5_000).catch(() => ({} as { pid?: number }));
+  fresh.close();
+  return { pid: info.pid, wasRunning };
+}

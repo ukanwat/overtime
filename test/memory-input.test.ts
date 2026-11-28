@@ -63,6 +63,34 @@ describe("what a reflect pass reads of a turn", () => {
     expect(log.parseRun("main_20261016213000_aaaaaa", lines.map((l) => JSON.stringify(l)).join("\n"))!.said).toBe("hello world");
   });
 
+  it("reads Antigravity tool calls (u.name, mcp_overtime_*, and PascalCase inputs) and keeps dreams in scope", () => {
+    const run = [
+      prompt("Time now: 2026-11-29T11:40:00Z\nWhy you are awake: test\n\nHi"),
+      update({ sessionUpdate: "tool_call", toolCallId: "1", name: "run_command", title: "git status", kind: "execute", rawInput: { CommandLine: "git status -sb" } }),
+      update({ sessionUpdate: "tool_call", toolCallId: "2", name: "edit_file", title: "File DESIGN.md", kind: "edit", locations: [{ path: "/a/DESIGN.md" }], rawInput: { Path: "/a/DESIGN.md", Replacement: "added cycle guard" } }),
+      update({ sessionUpdate: "tool_call", toolCallId: "3", name: "write_file", title: "File brief.md", kind: "edit", rawInput: { Path: "/a/brief.md", Content: "line1\nline2" } }),
+      update({ sessionUpdate: "tool_call", toolCallId: "4", name: "mcp_overtime_send", title: "Run mcp_overtime_send", kind: "other", rawInput: { text: "Done." } }),
+      update({ sessionUpdate: "tool_call", toolCallId: "5", name: "mcp_overtime_message", title: "Run mcp_overtime_message", kind: "other", rawInput: { to: "builder", text: "Start #42" } }),
+      update({ sessionUpdate: "tool_call", toolCallId: "6", name: "mcp_linear_call_tool", title: "Run mcp_linear_call_tool", kind: "other", rawInput: { name: "create_issue" } }),
+      end,
+    ];
+    const t = log.parseRun("main_20261129114000_agy123", run.map(([event, data], i) => JSON.stringify({ t: new Date(1e12 + i).toISOString(), event, data })).join("\n"))!;
+    expect(t.steps).toEqual([
+      "run_command: git status -sb",
+      "edit_file /a/DESIGN.md: added cycle guard",
+      "Write /a/brief.md (2 lines)",
+      "send: Done.",
+      "message to builder: Start #42",
+      'linear: call_tool: {"name":"create_issue"}',
+    ]);
+    // Write-scope enforces Antigravity's write_file/edit_file Path and refuses search_web/invoke_subagent.
+    const memDir = join(tmpdir(), "ot-mem-scope");
+    expect(inScope({ sessionId: "s", options: [], toolCall: { toolCallId: "w", name: "write_file", kind: "edit", rawInput: { Path: "/etc/hosts" } } as any }, [memDir], tmpdir()).allowed).toBe(false);
+    expect(inScope({ sessionId: "s", options: [], toolCall: { toolCallId: "w2", name: "edit_file", kind: "edit", rawInput: { Path: join(memDir, "a.md") } } as any }, [memDir], tmpdir()).allowed).toBe(true);
+    expect(inScope({ sessionId: "s", options: [], toolCall: { toolCallId: "s", name: "search_web", kind: "other", rawInput: { query: "hi" } } as any }, [memDir], tmpdir()).allowed).toBe(false);
+    expect(inScope({ sessionId: "s", options: [], toolCall: { toolCallId: "sub", name: "invoke_subagent", kind: "other", rawInput: {} } as any }, [memDir], tmpdir()).allowed).toBe(false);
+  });
+
   it("takes helpers' learned lines from their results only, with the helper they came from, and never cuts them", () => {
     const where = (id: string) => `\n\nIts work is in /x/${id}. Copy what should be kept.`;
     const result = [

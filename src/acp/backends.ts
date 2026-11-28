@@ -62,7 +62,8 @@ export async function backendCommand(name: string): Promise<BackendCommand> {
       return { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp"] };
     case "antigravity":
       // Google's successor to Gemini CLI, and the one that takes a personal Google account.
-      return { command: "agy", args: ["acp"] };
+      // --process-per-session isolates each session in its own worker and enables HTTP MCP.
+      return { command: "agy", args: ["acp", "--process-per-session"], fallbackArgs: [["acp"]] };
     case "gemini":
       // Gemini CLI renamed --experimental-acp to --acp; an older version exits on the new flag, and
       // then the old one is tried (see AcpSession.open).

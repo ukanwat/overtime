@@ -67,7 +67,7 @@ describe("an agent can't act as the person", () => {
   it("refuses sending to itself, answering and control commands", async () => {
     expect((await cli(["send", "a", "hi me"], "a")).out).toContain("its own send tool");
     expect(await fromYou("a", "hi me")).toEqual([]);
-    for (const args of [["answer", "b", "1"], ["stop", "b"], ["set", "b", "budget=99"], ["archive", "b"], ["new", "c"], ["daemon", "stop"]]) {
+    for (const args of [["answer", "b", "1"], ["stop", "b"], ["set", "b", "budget=99"], ["archive", "b"], ["new", "c"], ["restart"], ["daemon", "stop"]]) {
       const r = await cli(args, "a");
       expect(r.code, args.join(" ")).not.toBe(0);
       expect(r.out).toContain("can only be done by the person");

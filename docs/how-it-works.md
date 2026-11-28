@@ -173,7 +173,10 @@ MCP servers you list in `~/overtime/settings.json` under `mcpServers` are given 
 switch one off for a single agent in the app (its settings, "MCP servers"). To give one agent a server
 of its own, add it under `mcpServers` in `~/overtime/agents/<name>/.overtime/settings.json` (same
 shape; keep the file valid JSON): it's used from the agent's next turn, and its `AGENT.md` shows it.
-An agent can also add servers for itself in `mcp.json` in its folder. Agents don't inherit your personal
+An agent can also add servers for itself in `mcp.json` in its folder. On backends without Claude's built-in
+tool search (`antigravity`, `codex`, `gemini`, `opencode`, `pi`), large external MCP servers expose
+`search_tools` and `call_tool` through Overtime's bridge instead of dumping hundreds of tool schemas upfront,
+keeping Overtime's own tools always available. Agents don't inherit your personal
 Claude Code settings, instructions or MCP servers: they get exactly what Overtime gives them.
 
 ## In your editor
@@ -208,6 +211,7 @@ streams in as it writes.
 
 ```
 overtime                            the app
+overtime restart                    restart Overtime (agents carry on where they were)
 overtime new <name> [key=value…]    create an agent (same keys as set)
 overtime ls                         list agents
 overtime send <name> "…"            message an agent (--attach <file>, repeatable)

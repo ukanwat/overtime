@@ -136,4 +136,22 @@ describe("an agent whose turns keep ending on a usage limit", () => {
     await rt.send("hot", "still there?");
     await until(async () => (await rt.store("hot").messages()).some((m) => m.from === "agent" && m.text.includes("still there?")), 30_000, "hot answered");
   });
+
+  it("lifts the limit pause immediately when moved to another model (or backend)", async () => {
+    const weekAway = Math.floor(Date.now() / 1000) + 2 * 86400;
+    await employ("switcher", "limited-m");
+    limitModel("limited-m", weekAway);
+    await rt.send("switcher", "keep going SWITCH_TEST");
+    await until(async () => ((await state("switcher")).status === "paused" ? true : null), 30_000, "switcher paused on limited-m");
+    expect((await state("switcher")).pauseReason).toBe("limit");
+    const before = mainRuns("switcher");
+    // Moving it to another model lifts the old model's limit pause right away, with no manual wake.
+    await rt.setAgentSettings("switcher", { model: "sonnet" });
+    await until(() => ranAndSettled("switcher", before), 30_000, "switcher resumed on new model");
+    const after = await state("switcher");
+    expect(after.status).toBe("asleep");
+    expect(after.pauseReason).toBeNull();
+    expect(after.limitHits).toEqual([]);
+    liftModel("limited-m");
+  });
 });

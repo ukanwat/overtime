@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { DaemonClient, ensureDaemon } from "./daemon/client.js";
+import { DaemonClient, ensureDaemon, restartDaemon } from "./daemon/client.js";
 import { personOnly, type AgentSummary } from "./daemon/control.js";
 import { AGENT_MARKER } from "./runtime/leftovers.js";
 import { validateName } from "./agent/agent.js";
@@ -45,7 +45,7 @@ function table(rows: string[][], head?: string[]): void {
 
 function HELP(): string {
   const sections: [string, [string, string][]][] = [
-    ["Start here", [["overtime", "open the live app"], ["overtime show <name>…", "open it with only these agents listed (for this window: sharing your screen)"]]],
+    ["Start here", [["overtime", "open the live app"], ["overtime show <name>…", "open it with only these agents listed (for this window: sharing your screen)"], ["overtime restart", "restart Overtime (agents carry on where they were)"]]],
     [
       "Agents",
       [
@@ -306,6 +306,15 @@ async function main() {
     await runAcpServer();
     return;
   }
+  if (cmd === "restart") {
+    try {
+      const { pid, wasRunning } = await restartDaemon({ force: rest.includes("--force") });
+      ok(wasRunning ? `Restarted Overtime${pid ? ` (pid ${pid})` : ""}. Agents carry on where they were.` : `Started Overtime${pid ? ` (pid ${pid})` : ""}.`);
+    } catch (e) {
+      fail(friendly(e));
+    }
+    return;
+  }
   if (cmd === "daemon") {
     if (rest[0] === "install") {
       const { installAutostart, autostartDescription } = await import("./daemon/install.js");
@@ -330,7 +339,16 @@ async function main() {
       }
       return;
     }
-    if (rest[0]) fail(`There's no daemon command "${rest[0]}".`, "Use: overtime daemon [stop|install|uninstall]");
+    if (rest[0] === "restart") {
+      try {
+        const { pid, wasRunning } = await restartDaemon({ force: rest.includes("--force") });
+        ok(wasRunning ? `Restarted Overtime${pid ? ` (pid ${pid})` : ""}. Agents carry on where they were.` : `Started Overtime${pid ? ` (pid ${pid})` : ""}.`);
+      } catch (e) {
+        fail(friendly(e));
+      }
+      return;
+    }
+    if (rest[0]) fail(`There's no daemon command "${rest[0]}".`, "Use: overtime daemon [restart|stop|install|uninstall]");
     await import("./daemon/main.js");
     return;
   }

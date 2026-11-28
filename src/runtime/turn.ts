@@ -192,7 +192,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     if (eff.backend === "gemini" && (eff.workspace === agent.dir || eff.workspace.startsWith(agent.dir + "/"))) await geminiMemoryOff(eff.workspace).catch(() => {});
     const mcpServers = [...(o.agentServers === false ? [] : eff.mcpServers), ...(o.extraMcp ?? [])];
     // Pi gets its MCP servers (Overtime's tools among them) through its own settings, not over ACP.
-    const piEnv = eff.backend === "pi" ? await piHome(paths.meta(agent.name), toAcpMcp(mcpServers)) : {};
+    const piEnv = eff.backend === "pi" ? await piHome(paths.meta(agent.name), toAcpMcp(mcpServers, true, true)) : {};
     piDir = piEnv.PI_CODING_AGENT_DIR ?? null;
     session = await AcpSession.open({
       backend: eff.backend,

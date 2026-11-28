@@ -68,20 +68,29 @@ export const OVERTIME_SERVER = "overtime";
 /**
  * MCP servers in ACP form. A backend that can't connect to HTTP MCP servers itself gets each one through
  * a local bridge command instead, so Overtime's own tools (and URL servers you added) reach every backend.
+ * On backends without built-in tool search (`searchExternal`), external servers also run through the
+ * bridge in `--search` mode so large servers expose `search_tools` + `call_tool` instead of dumping
+ * hundreds of schemas eagerly (and crowding out Overtime's own tools).
  */
-export function toAcpMcp(servers: McpServerConfig[], http = true): acp.McpServer[] {
+export function toAcpMcp(servers: McpServerConfig[], http = true, searchExternal = false): acp.McpServer[] {
   return servers.map((s): acp.McpServer => {
-    // Overtime's own tools: straight to it, when the backend can.
-    if (s.url && http && s.name === OVERTIME_SERVER) {
+    const isOvertime = s.name === OVERTIME_SERVER;
+    // Overtime's own tools: straight to it, when the backend can (never behind search).
+    if (s.url && http && isOvertime) {
       return { type: "http", name: s.name, url: s.url, headers: Object.entries(s.headers ?? {}).map(([name, value]) => ({ name, value })) };
     }
     // Every other URL server goes through Overtime's own connection to it (see tools/bridge.ts), so
     // every backend gets the same transport handling and Overtime's sign-in, not its own.
     if (s.url) {
       const b = bridgeCommand();
-      return { name: s.name, command: b.command, args: [...b.args, s.url, s.name], env: s.headers && Object.keys(s.headers).length ? [{ name: "OVERTIME_MCP_HEADERS", value: JSON.stringify(s.headers) }] : [] };
+      const extra = !isOvertime && searchExternal ? ["--search"] : [];
+      return { name: s.name, command: b.command, args: [...b.args, s.url, s.name, ...extra], env: s.headers && Object.keys(s.headers).length ? [{ name: "OVERTIME_MCP_HEADERS", value: JSON.stringify(s.headers) }] : [] };
     }
     if (!s.command) throw new Error(`MCP server "${s.name}" needs either a url or a command.`);
+    if (!isOvertime && searchExternal) {
+      const b = bridgeCommand();
+      return { name: s.name, command: b.command, args: [...b.args, "--stdio", s.name, "--search"], env: [{ name: "OVERTIME_MCP_STDIO", value: JSON.stringify({ command: s.command, args: s.args ?? [], env: s.env ?? {} }) }] };
+    }
     return { name: s.name, command: s.command, args: s.args ?? [], env: Object.entries(s.env ?? {}).map(([name, value]) => ({ name, value })) };
   });
 }
@@ -276,6 +285,15 @@ export class AcpSession {
     return !!(this.init.agentCapabilities as any)?.mcpCapabilities?.http;
   }
 
+  /**
+   * Claude Code has its own built-in ToolSearch (and keeps Overtime's tools always loaded).
+   * Other backends declare every passed MCP tool eagerly, so Overtime's bridge puts large external
+   * servers behind `search_tools` + `call_tool` to save context and avoid tool-cap truncation.
+   */
+  get searchExternalMcp(): boolean {
+    return this.backend !== "claude";
+  }
+
   get canLoad(): boolean {
     return !!this.init.agentCapabilities?.loadSession;
   }
@@ -285,7 +303,7 @@ export class AcpSession {
       withTimeout(
         this.conn.agent.request<acp.NewSessionResponse>(acp.methods.agent.session.new, {
           cwd: this.opts.cwd,
-          mcpServers: toAcpMcp(this.opts.mcpServers, this.httpMcp),
+          mcpServers: toAcpMcp(this.opts.mcpServers, this.httpMcp, this.searchExternalMcp),
           _meta: isolationMeta(this.backend, this.opts.disallowedTools),
         } as any),
         INIT_TIMEOUT_MS,
@@ -308,7 +326,7 @@ export class AcpSession {
         this.conn.agent.request(acp.methods.agent.session.load, {
           sessionId,
           cwd: this.opts.cwd,
-          mcpServers: toAcpMcp(this.opts.mcpServers, this.httpMcp),
+          mcpServers: toAcpMcp(this.opts.mcpServers, this.httpMcp, this.searchExternalMcp),
           _meta: isolationMeta(this.backend, this.opts.disallowedTools),
         } as any),
         INIT_TIMEOUT_MS,

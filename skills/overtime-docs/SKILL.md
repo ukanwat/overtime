@@ -97,7 +97,10 @@ only these too, plus any skills the person keeps in `~/.agents/skills`. Overtime
 tools come from a server named `overtime`.
 
 Servers added by URL are reached through Overtime's own connection, whichever CLI you run on (it handles
-both the current and the older HTTP transport). A server that needs a sign-in (most hosted ones, e.g.
+both the current and the older HTTP transport). On backends without Claude's built-in tool search
+(`antigravity`, `codex`, `gemini`, `opencode`, `pi`), external MCP servers with more than a few tools expose
+`search_tools` and `call_tool` on demand instead of loading every tool upfront, so they don't bloat context
+or crowd out Overtime's own tools. A server that needs a sign-in (most hosted ones, e.g.
 Linear or Notion) is signed in to by the person, once, in the app: the server's menu in your settings has
 "Sign in…", which opens their browser (the standard MCP sign-in). Its tools then work for every agent
 that has the server, and the sign-in renews by itself. If a tool call answers that the server "needs the
@@ -250,7 +253,7 @@ they type `/`). Load that skill and follow it for that message.
   `answer <name> [<question>] <n>` (several: `1,3`; a card: one per question, `-` to leave one; with
   several questions open, first say which: its number in `messages`, or its id), `stop|start|wake <name>`, `settings <name>`, `set <name> key=value`,
   `models [backend]`, `archive <name>` (stops it for good, moves its folder to `~/overtime/archive/`,
-  nothing deleted), `daemon stop`, `daemon install` (start at login), `acp` (for editors: Zed, JetBrains, VS Code).
+  nothing deleted), `restart` (restarts Overtime; agents carry on where they were), `daemon stop`, `daemon install` (start at login), `acp` (for editors: Zed, JetBrains, VS Code).
 
 ## When something goes wrong
 

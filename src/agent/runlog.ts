@@ -136,8 +136,8 @@ export function parseRun(id: string, text: string, mtimeMs = 0): TurnRecord | nu
       } else if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string") {
         if (u.sessionUpdate === "tool_call") afterTool = true;
         const c = calls.get(u.toolCallId) ?? { name: "", title: "", kind: "", input: null, status: "", output: "", paths: [] };
-        const tool = u._meta?.claudeCode?.toolName;
-        if (typeof tool === "string" && !c.name) c.name = tool;
+        const tool = u._meta?.claudeCode?.toolName ?? u.name;
+        if (typeof tool === "string" && tool && !c.name) c.name = tool;
         if (typeof u.title === "string" && u.title && (!c.title || c.title === c.name)) c.title = u.title;
         if (typeof u.kind === "string" && u.kind) c.kind = u.kind;
         // The input streams in: the last one seen is the whole of it.
@@ -172,22 +172,29 @@ function outputText(u: any): string {
 
 /** One line per step: the tool and what it was given (the command, the file, the message), and how a failure read. */
 function describeCall(c: Call): string | null {
-  const name = (c.name || c.title || c.kind || "tool").replace(/^mcp__overtime__/, "").replace(/^mcp__([^_]+)__/, "$1: ");
+  const name = (c.name || c.title || c.kind || "tool")
+    .replace(/^mcp__overtime__/, "")
+    .replace(/^mcp_overtime_/, "")
+    .replace(/^mcp__([^_]+)__/, "$1: ")
+    .replace(/^mcp_([^_]+)_/, "$1: ");
   const i = (c.input ?? {}) as Record<string, any>;
   const str = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) ? v.join(" ") : v == null ? "" : JSON.stringify(v));
-  const file = str(i.file_path ?? i.path ?? i.notebook_path ?? c.paths[0] ?? "");
+  const file = str(i.file_path ?? i.path ?? i.Path ?? i.notebook_path ?? c.paths[0] ?? "");
+  const cmd = i.command ?? i.cmd ?? i.CommandLine;
+  const edited = typeof i.new_string === "string" ? i.new_string : typeof i.Replacement === "string" ? i.Replacement : undefined;
+  const written = typeof i.content === "string" ? i.content : typeof i.Content === "string" ? i.Content : undefined;
   let what: string;
-  if (i.command != null || i.cmd != null) what = `${c.name ? name : "Run"}: ${clip(str(i.command ?? i.cmd).replace(/^(?:bash|sh|zsh) -l?c /, ""), 200)}`;
+  if (cmd != null) what = `${c.name ? name : "Run"}: ${clip(str(cmd).replace(/^(?:bash|sh|zsh) -l?c /, ""), 200)}`;
   else if (name === "send") what = `send${i.to ? ` to ${i.to}` : ""}: ${clip(str(i.text ?? i.status ?? i.title ?? ""), 500)}${i.status && !i.text ? " (status)" : ""}`;
   else if (name === "message") what = `message to ${str(i.to)}: ${clip(str(i.text), 500)}`;
   else if (name === "ask") what = `ask: ${clip(str(i.question), 300)}`;
   else if (name === "spawn") what = `spawn: ${clip(str(i.task), 300)}`;
-  else if (name === "tell") what = `tell ${str(i.id)}: ${clip(str(i.text ?? i.note), 300)}`;
+  else if (name === "tell") what = `tell ${str(i.helper ?? i.id)}: ${clip(str(i.text ?? i.note), 300)}`;
   else if (name === "wake") what = `wake${i.in ? ` in ${i.in}` : i.at ? ` at ${i.at}` : ""}${i.every ? ` every ${i.every}` : ""}${i.watch ? ` watch \`${clip(str(i.watch), 150)}\`` : ""}: ${clip(str(i.reason), 150)}`;
   else if (name === "skill") what = `skill ${str(i.name)}`;
-  else if (/^(Edit|MultiEdit)$/.test(name) || (c.kind === "edit" && typeof i.new_string === "string")) what = `${name} ${file}${typeof i.new_string === "string" ? `: ${clip(i.new_string, 150)}` : ""}`;
-  else if (name === "Write" || (c.kind === "edit" && typeof i.content === "string")) what = `Write ${file} (${str(i.content).split("\n").length} lines)`;
-  else if (file && /^(Read|NotebookEdit|LS)$/.test(name)) what = `${name} ${file}`;
+  else if (/^(Edit|MultiEdit|edit_file)$/.test(name) || (c.kind === "edit" && edited !== undefined)) what = `${name} ${file}${edited !== undefined ? `: ${clip(edited, 150)}` : ""}`;
+  else if (/^(Write|write_file)$/.test(name) || (c.kind === "edit" && written !== undefined)) what = `Write ${file} (${str(written ?? "").split("\n").length} lines)`;
+  else if (file && /^(Read|read_file|NotebookEdit|LS)$/.test(name)) what = `${name} ${file}`;
   else if (i.pattern != null) what = `${name} ${clip(str(i.pattern), 100)}${i.path ? ` in ${str(i.path)}` : ""}`;
   else if (i.url != null) what = `${name} ${clip(str(i.url), 200)}`;
   else if (i.query != null) what = `${name}: ${clip(str(i.query), 200)}`;

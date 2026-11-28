@@ -2114,7 +2114,8 @@ export class Runtime extends EventEmitter implements ToolHost {
 
   /** The person changed an agent's settings. Takes effect from its next turn. */
   async setAgentSettings(name: string, patch: SettingsPatch): Promise<void> {
-    await this.checkSettings(patch, async () => patch.backend ?? (await effectiveSettings(await loadAgent(name))).backend);
+    const before = await effectiveSettings(await loadAgent(name));
+    await this.checkSettings(patch, async () => patch.backend ?? before.backend);
     const { setSettings } = await import("../agent/agent.js");
     // A new backend means the old model name may not exist there: clear it unless one was given.
     // Public is the default, so only private is written down.
@@ -2135,8 +2136,22 @@ export class Runtime extends EventEmitter implements ToolHost {
       model: patch.backend && patch.model === undefined ? null : patch.model,
     });
     this.log(`[${name}] settings changed: ${JSON.stringify(patch)}`);
-    // Waiting for a backend to be signed in, and moved to another one: try the new one now, not at the next check.
     const now = await loadAgent(name);
+    const after = await effectiveSettings(now);
+    // Paused on a usage limit, and moved to another backend or model: limits are per backend+model,
+    // so lift the old pause right away instead of keeping it stuck on the old backend's limit.
+    if ((before.backend !== after.backend || before.model !== after.model) && now.state.status === "paused" && now.state.pauseReason === "limit") {
+      await updateState(name, {
+        status: hasIdentity(now) ? "asleep" : "new",
+        pausedUntil: null,
+        pausedAt: null,
+        pauseReason: null,
+        limitResetsAt: null,
+        limitHits: [],
+        activity: hasIdentity(now) ? "resting" : "waiting for its job",
+      });
+    }
+    // Waiting for a backend to be signed in, and moved to another one: try the new one now, not at the next check.
     if (patch.backend && now.state.signedOut && now.state.signedOut.backend !== patch.backend && now.state.status !== "stopped") {
       await this.store(name).setWake(new Date(), `retry: moved from ${now.state.signedOut.backend} to ${patch.backend}`);
     }

@@ -6,6 +6,7 @@ const OVERTIME_TOOLS: Record<string, string> = {
   cancel: "Stopping a watch or helper",
   spawn: "Starting a helper",
   tell: "Writing to a helper",
+  message: "Messaging another agent",
   helpers: "Checking on its helpers",
   update: "Reporting progress",
   done: "Handing back its result",
@@ -20,8 +21,9 @@ export function ownToolStep(tool: string): string {
 /**
  * Which MCP server a tool call goes to, from what the backend says about it: Claude's
  * `_meta.claudeCode.mcpServer`, Codex's `rawInput.server` on an MCP call; otherwise the tool's name,
- * split into its parts and matched against the servers this agent actually has (every backend puts the
- * server's name in the tool's name, each with its own separator).
+ * split into its parts (or Antigravity's `mcp_<server>_<tool>` prefix) and matched against the
+ * servers this agent actually has (every backend puts the server's name in the tool's name, each
+ * with its own separator).
  */
 function mcpServerOf(u: any, servers: readonly string[]): string | null {
   const meta = u?._meta ?? {};
@@ -31,7 +33,19 @@ function mcpServerOf(u: any, servers: readonly string[]): string | null {
   const name = [meta.claudeCode?.toolName, u?.name, u?.title].find((x) => typeof x === "string" && x) as string | undefined;
   if (!name) return null;
   const parts = new Set(name.split(/__|[.:/]/));
-  return servers.find((s) => parts.has(s)) ?? null;
+  const hit = servers.find((s) => parts.has(s));
+  if (hit) return hit;
+  // Antigravity prefixes MCP tool names with a single underscore: `mcp_<server>_<tool>`.
+  // Match longest server name first so `linear_v2` wins over `linear`.
+  if (name.startsWith("mcp_")) {
+    const byLen = [...servers].sort((a, b) => b.length - a.length);
+    for (const s of byLen) {
+      if (name.startsWith(`mcp_${s}_`)) return s;
+      const norm = s.replace(/[^a-zA-Z0-9_]/g, "_");
+      if (norm !== s && name.startsWith(`mcp_${norm}_`)) return s;
+    }
+  }
+  return null;
 }
 
 /**

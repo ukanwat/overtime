@@ -52,7 +52,7 @@ export function callPaths(call: any, cwd: string): string[] {
   const out = new Set<string>();
   for (const l of Array.isArray(call?.locations) ? call.locations : []) if (typeof l?.path === "string") out.add(l.path);
   const i = call?.rawInput && typeof call.rawInput === "object" ? call.rawInput : {};
-  for (const k of ["file_path", "path", "notebook_path", "destination", "target", "new_path", "old_path"]) if (typeof i[k] === "string" && i[k]) out.add(i[k]);
+  for (const k of ["file_path", "path", "Path", "notebook_path", "destination", "target", "new_path", "old_path"]) if (typeof i[k] === "string" && i[k]) out.add(i[k]);
   return [...out].map((p) => (isAbsolute(p) ? p : resolve(cwd, p)));
 }
 
@@ -60,16 +60,21 @@ export function callPaths(call: any, cwd: string): string[] {
 function writes(call: any): boolean {
   const kind = String(call?.kind ?? "");
   if (["edit", "delete", "move"].includes(kind)) return true;
-  const tool = String(call?._meta?.claudeCode?.toolName ?? call?.title ?? "");
-  return /^(Write|Edit|MultiEdit|NotebookEdit)\b/.test(tool);
+  const tool = String(call?._meta?.claudeCode?.toolName ?? call?.name ?? call?.title ?? "");
+  return /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file)\b/.test(tool);
 }
+
+/** Tools a write-scoped session (a dream) must not run, even on backends without disallowedTools. */
+const SCOPED_TOOLS_OFF = new Set(["search_web", "invoke_subagent", "define_subagent", "swarm", "run_workflow", "schedule"]);
 
 /** The answer to a permission request from a session that may write only in `writable`. */
 export function inScope(req: PermissionRequest, writable: string[], cwd: string): { allowed: boolean; reason: string } {
   const call: any = req.toolCall ?? {};
   const kind = String(call.kind ?? "");
+  const name = String(call._meta?.claudeCode?.toolName ?? call.name ?? "");
   if (kind === "execute") return { allowed: false, reason: "this session works with file tools only: no commands" };
-  if (kind === "fetch") return { allowed: false, reason: "this session doesn't go online" };
+  if (kind === "fetch" || name === "search_web") return { allowed: false, reason: "this session doesn't go online" };
+  if (SCOPED_TOOLS_OFF.has(name)) return { allowed: false, reason: `this session works with file tools only: no ${name}` };
   if (!writes(call)) return { allowed: true, reason: "allowed" };
   const dirs = writable.map(realPath);
   const targets = callPaths(call, cwd);

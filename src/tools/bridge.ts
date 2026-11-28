@@ -13,22 +13,41 @@
  * - when the server can't be used (it needs a sign-in, it's down), the CLI still gets a working
  *   connection whose instructions say why, and the tools appear once it can be used.
  *
- * Usage: bridge <url> [name]. Headers set for the server come in OVERTIME_MCP_HEADERS (JSON).
+ * Usage: bridge <url> [name] [--search]  or  bridge --stdio [name] [--search].
+ * Headers for URL servers come in OVERTIME_MCP_HEADERS (JSON); stdio server config in OVERTIME_MCP_STDIO (JSON).
  */
 import { Server, type ServerCapabilities } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { isInitializeRequest, type JSONRPCMessage, type Transport } from "@modelcontextprotocol/client";
 import { connectRemote, explainMcpError, sessionGone, type Remote } from "../mcp/remote.js";
+import { formatSearchResults, missingToolMessage, searchToolDefs, shouldSearch, type ToolInfo } from "../mcp/search.js";
 import { signedIn } from "../runtime/mcp-auth.js";
+import type { McpServerConfig } from "../settings.js";
 
-const [url, name = "this server"] = process.argv.slice(2);
-if (!url) {
-  process.stderr.write("usage: bridge <url> [name]\n");
+const rawArgs = process.argv.slice(2);
+const searchMode = rawArgs.includes("--search");
+const posArgs = rawArgs.filter((a) => a !== "--search");
+const [target, name = "this server"] = posArgs;
+if (!target) {
+  process.stderr.write("usage: bridge <url|--stdio> [name] [--search]\n");
   process.exit(2);
 }
-const headers: Record<string, string> = process.env.OVERTIME_MCP_HEADERS ? JSON.parse(process.env.OVERTIME_MCP_HEADERS) : {};
-delete process.env.OVERTIME_MCP_HEADERS;
-const cfg = { name, url, headers };
+let cfg: McpServerConfig;
+let url: string | undefined;
+if (target === "--stdio") {
+  const spec = process.env.OVERTIME_MCP_STDIO ? JSON.parse(process.env.OVERTIME_MCP_STDIO) : null;
+  delete process.env.OVERTIME_MCP_STDIO;
+  if (!spec?.command) {
+    process.stderr.write("bridge --stdio requires OVERTIME_MCP_STDIO with command\n");
+    process.exit(2);
+  }
+  cfg = { name, command: spec.command, args: spec.args ?? [], env: spec.env ?? {} };
+} else {
+  url = target;
+  const headers: Record<string, string> = process.env.OVERTIME_MCP_HEADERS ? JSON.parse(process.env.OVERTIME_MCP_HEADERS) : {};
+  delete process.env.OVERTIME_MCP_HEADERS;
+  cfg = { name, url, headers };
+}
 const log = (s: string) => process.stderr.write(`overtime mcp bridge (${name}): ${s}\n`);
 process.on("unhandledRejection", (e: any) => log(`unexpected: ${e?.message ?? e}`));
 
@@ -52,6 +71,7 @@ const cli = isInitializeRequest(init) ? init.params.capabilities : {};
 
 let server: Server;
 let remote: Remote | null = null;
+let cachedTools: ToolInfo[] | null = null;
 
 const upstreamCaps = {
   ...(cli.elicitation ? { elicitation: cli.elicitation } : {}),
@@ -63,7 +83,13 @@ async function connect(): Promise<Remote> {
   return connectRemote(cfg, {
     capabilities: upstreamCaps,
     listChanged: {
-      tools: { autoRefresh: false, onChanged: () => void server?.sendToolListChanged().catch(() => {}) },
+      tools: {
+        autoRefresh: false,
+        onChanged: () => {
+          cachedTools = null;
+          void server?.sendToolListChanged().catch(() => {});
+        },
+      },
       prompts: { autoRefresh: false, onChanged: () => void server?.sendPromptListChanged().catch(() => {}) },
       resources: { autoRefresh: false, onChanged: () => void server?.sendResourceListChanged().catch(() => {}) },
     },
@@ -132,8 +158,47 @@ function opts(req: any, ctx: any): any {
 }
 const fresh = (req: any, ctx: any): any => ({ ...opts(req, ctx), cacheMode: "bypass" });
 
-server.setRequestHandler("tools/list", async (req, ctx) => (remote ? upstream((r) => r.client.listTools(req.params, fresh(req, ctx))) : { tools: [] }));
-server.setRequestHandler("tools/call", (req, ctx) => upstream((r) => r.client.callTool(req.params, opts(req, ctx))) as any);
+async function allTools(req: any, ctx: any, force = false): Promise<ToolInfo[]> {
+  if (!force && cachedTools) return cachedTools;
+  const out: ToolInfo[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const res = await upstream((r) => r.client.listTools(cursor ? { cursor } : undefined, fresh(req, ctx)));
+    out.push(...((res.tools ?? []) as ToolInfo[]));
+    cursor = res.nextCursor;
+    if (!cursor) break;
+  }
+  cachedTools = out;
+  return out;
+}
+
+server.setRequestHandler("tools/list", async (req, ctx) => {
+  if (!remote) return { tools: [] };
+  if (!searchMode) return upstream((r) => r.client.listTools(req.params, fresh(req, ctx)));
+  const tools = await allTools(req, ctx, true);
+  return { tools: shouldSearch(tools) ? searchToolDefs(name, tools.length) : tools } as any;
+});
+
+server.setRequestHandler("tools/call", async (req, ctx) => {
+  if (searchMode && (req.params.name === "search_tools" || req.params.name === "call_tool")) {
+    const tools = await allTools(req, ctx);
+    if (shouldSearch(tools)) {
+      const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+      if (req.params.name === "search_tools") {
+        const limit = typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 10;
+        return { content: [{ type: "text", text: formatSearchResults(name, tools, String(args.query ?? ""), limit) }] } as any;
+      }
+      const wanted = typeof args.name === "string" ? args.name.trim() : "";
+      if (!wanted) return { isError: true, content: [{ type: "text", text: `Give the exact tool name in "name". Use search_tools first.` }] } as any;
+      let latest = tools;
+      if (!latest.some((t) => t.name === wanted)) latest = await allTools(req, ctx, true);
+      if (!latest.some((t) => t.name === wanted)) return { isError: true, content: [{ type: "text", text: missingToolMessage(name, latest, wanted) }] } as any;
+      const callArgs = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments) ? (args.arguments as Record<string, unknown>) : {};
+      return upstream((r) => r.client.callTool({ name: wanted, arguments: callArgs }, opts(req, ctx))) as any;
+    }
+  }
+  return upstream((r) => r.client.callTool(req.params, opts(req, ctx))) as any;
+});
 if (offered.prompts) {
   server.setRequestHandler("prompts/list", (req, ctx) => upstream((r) => r.client.listPrompts(req.params, fresh(req, ctx))));
   server.setRequestHandler("prompts/get", (req, ctx) => upstream((r) => r.client.getPrompt(req.params, opts(req, ctx))));
@@ -167,9 +232,10 @@ if (!remote) {
   let ticks = 0;
   const timer = setInterval(async () => {
     ticks++;
-    if (unavailable?.needsSignIn ? !(await signedIn(url).catch(() => false)) : ticks % 6 !== 0) return;
+    if (unavailable?.needsSignIn && url ? !(await signedIn(url).catch(() => false)) : ticks % 6 !== 0) return;
     try {
       remote = await connect();
+      cachedTools = null;
       unavailable = null;
       clearInterval(timer);
       log("connected");

@@ -14,9 +14,9 @@ describe("antigravity backend", () => {
     process.env.PATH = PATH;
   });
 
-  it("is built in, and runs Antigravity's CLI as an ACP server", async () => {
+  it("is built in, and runs Antigravity's CLI as an ACP server with isolated worker sessions", async () => {
     expect(BUILTIN_BACKENDS).toContain("antigravity");
-    expect(await backendCommand("antigravity")).toEqual({ command: "agy", args: ["acp"] });
+    expect(await backendCommand("antigravity")).toEqual({ command: "agy", args: ["acp", "--process-per-session"], fallbackArgs: [["acp"]] });
     expect(await isolationEnv("antigravity", "unused")).toEqual({});
   });
 
