@@ -299,17 +299,18 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
         // rejected report, e.g. when it already knows before the request goes out). The window nearest its
         // limit (by its reported use, else the soonest to reset) is recorded as used up, so other agents on
         // this model wait too; it's tried again every 15 minutes, and lifts as soon as a turn gets through.
-        // Or it says so in its words, with when it resets.
-        const said = limitInWords(String((e as any)?.message ?? ""));
-        if (said) {
-          if (o.recordLimits !== false) await writeLimit({ backend: eff.backend, model: eff.model ?? null, status: "rejected", resetsAt: said.resetsAt ? Math.floor(said.resetsAt.getTime() / 1000) : undefined, updatedAt: new Date().toISOString() });
-          throw new UsageLimitError(eff.backend, said.resetsAt, eff.model ?? null);
-        }
         const warned = (e as any)?.data?.errorKind === "rate_limit" ? await warnedLimits(eff.backend, eff.model) : [];
         if (warned.length) {
           const w = warned.sort((a, b) => (b.utilization ?? 0) - (a.utilization ?? 0) || (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
           if (o.recordLimits !== false) await writeLimit({ ...w, status: "rejected", updatedAt: new Date().toISOString() });
           throw new UsageLimitError(eff.backend, w.resetsAt ? new Date(w.resetsAt * 1000) : null, eff.model ?? null);
+        }
+        // Or no report or warning at all, but its words say a limit ran out and when it resets ("You've hit your
+        // session limit · resets 5:10pm"): a passing rate limit never names a reset time.
+        const said = limitInWords(String((e as any)?.message ?? ""));
+        if (said?.resetsAt) {
+          if (o.recordLimits !== false) await writeLimit({ backend: eff.backend, model: eff.model ?? null, status: "rejected", resetsAt: Math.floor(said.resetsAt.getTime() / 1000), updatedAt: new Date().toISOString() });
+          throw new UsageLimitError(eff.backend, said.resetsAt, eff.model ?? null);
         }
       }
       if (classify(e) === "limit") {

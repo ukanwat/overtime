@@ -159,6 +159,23 @@ describe("a limit reported with the same kind as a passing rate limit (Claude's 
     await rt.stopAgent("sessionlimit");
   });
 
+  // 2026-11-26: no report and no warning, only "You've hit your session limit · resets 5:10pm (Asia/Calcutta)".
+  it("is the limit when its words say so with a reset time, even with no report or warning", async () => {
+    await employ("wordlimit");
+    await rt.send("wordlimit", "LIMIT_IN_WORDS now");
+    const a = await until(async () => {
+      const x = await loadAgent("wordlimit");
+      return x.state.status === "paused" ? x : null;
+    }, 30_000, "paused");
+    expect(a.state.pauseReason).toBe("limit");
+    expect(a.state.transientFailures ?? 0).toBe(0);
+    const resets = new Date(a.state.limitResetsAt!);
+    expect(resets.getTime()).toBeGreaterThan(Date.now());
+    expect(resets.getTime() - Date.now()).toBeLessThanOrEqual(86400_000);
+    expect(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Calcutta", hour: "2-digit", minute: "2-digit" }).format(resets)).toBe("17:10");
+    await rt.stopAgent("wordlimit");
+  });
+
   it("is still a passing rate limit without such a warning, or once that window has reset", async () => {
     const now = Math.floor(Date.now() / 1000);
     for (const [name, windows] of [
