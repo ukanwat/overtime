@@ -403,6 +403,20 @@ export async function allMcpServers(agent: Agent): Promise<{ server: McpServerCo
   return out;
 }
 
+/**
+ * Just the backend, model and budgets: what the agent list shows. Cheap (no MCP lists, no other agents'
+ * settings), because the app asks for every agent's every few seconds.
+ */
+export async function basicSettings(agent: Agent): Promise<Pick<EffectiveSettings, "backend" | "model" | "dailyBudgetUsd" | "dailyTokenBudget">> {
+  const g = await loadSettings();
+  return {
+    backend: agent.settings.backend ?? g.backend,
+    model: agent.settings.model ?? g.model,
+    dailyBudgetUsd: agent.settings.dailyBudgetUsd ?? g.dailyBudgetUsd,
+    dailyTokenBudget: agent.settings.dailyTokenBudget !== undefined ? agent.settings.dailyTokenBudget : g.dailyTokenBudget,
+  };
+}
+
 export async function effectiveSettings(agent: Agent): Promise<EffectiveSettings> {
   const g = await loadSettings();
   const disabled = new Set(agent.settings.disableMcp ?? []);

@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { isAbsolute, join, sep } from "node:path";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { createAgent, effectiveSettings, hasIdentity, isPublic, listAgents, loadAgent, publicAgents, publicButNew, restoreSettings, updateState, type Agent, type AgentState } from "../agent/agent.js";
+import { basicSettings, createAgent, effectiveSettings, hasIdentity, isPublic, listAgents, loadAgent, publicAgents, publicButNew, restoreSettings, updateState, type Agent, type AgentState } from "../agent/agent.js";
 import { newId, readJson, writeJson } from "../fsutil.js";
 import { paths } from "../paths.js";
 import { loadSettings, saveSettings } from "../settings.js";
@@ -544,10 +544,10 @@ export class Runtime extends EventEmitter implements ToolHost {
   }
 
   /** What the person should know about an agent's connection to its backend, if anything is wrong. */
-  async trouble(agentName: string): Promise<{ since: string; backend: string; signIn?: boolean } | null> {
-    const a = await loadAgent(agentName);
+  async trouble(agentName: string, loaded?: Agent): Promise<{ since: string; backend: string; signIn?: boolean } | null> {
+    const a = loaded ?? (await loadAgent(agentName));
     if (a.state.signedOut) return { since: a.state.signedOut.since, backend: a.state.signedOut.backend, signIn: true };
-    if (a.state.troubleSince) return { since: a.state.troubleSince, backend: (await effectiveSettings(a)).backend };
+    if (a.state.troubleSince) return { since: a.state.troubleSince, backend: (await basicSettings(a)).backend };
     for (const t of this.helperTrouble.values()) if (t.agent === agentName) return { since: t.since, backend: t.backend, ...(t.signIn ? { signIn: true } : {}) };
     return null;
   }

@@ -5,7 +5,7 @@ import { buildId, packageVersion } from "./build.js";
 import { takeNotice, type Updater } from "./update.js";
 import { existsSync, unlinkSync } from "node:fs";
 import { paths } from "../paths.js";
-import { listAgents, loadAgent, effectiveSettings, allMcpServers } from "../agent/agent.js";
+import { listAgents, loadAgent, effectiveSettings, basicSettings, allMcpServers } from "../agent/agent.js";
 import { readLimits, usageToday } from "../runtime/usage.js";
 import { loadSettings, saveSettings } from "../settings.js";
 import { reflectEnabled, type Runtime, type ChangeEvent, type SettingsPatch } from "./runtime.js";
@@ -320,7 +320,7 @@ export class ControlServer {
   async summary(name: string): Promise<AgentSummary> {
     const a = await loadAgent(name);
     const store = this.rt.store(name);
-    const eff = await effectiveSettings(a);
+    const eff = await basicSettings(a);
     const open = (await store.openQuestions()).length;
     const unread = await store.unread();
     const today = await usageToday(name);
@@ -330,7 +330,7 @@ export class ControlServer {
       activity: a.state.activity,
       ownStatus: a.state.ownStatus ?? "",
       turnAbout: a.state.status === "working" ? a.state.activity : "",
-      trouble: await this.rt.trouble(name),
+      trouble: await this.rt.trouble(name, a),
       offlineSince: this.rt.offlineSince,
       pauseReason: a.state.status === "paused" ? (a.state.pauseReason ?? null) : null,
       limitResetsAt: a.state.status === "paused" && a.state.pauseReason === "limit" ? (a.state.limitResetsAt ?? null) : null,
