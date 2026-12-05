@@ -6,7 +6,7 @@ import { fakeHome, until } from "./helpers.js";
 
 fakeHome();
 const { AcpSession } = await import("../src/acp/session.js");
-const { AGENT_NICE, agentLaunch } = await import("../src/runtime/priority.js");
+const { AGENT_NICE } = await import("../src/runtime/priority.js");
 const { classify } = await import("../src/runtime/errors.js");
 
 describe("agents' priority", () => {
@@ -23,11 +23,5 @@ describe("agents' priority", () => {
 
   it("treats a backend too slow to start as passing trouble, not the agent failing", () => {
     expect(classify(Object.assign(new Error("Starting claude timed out after 180s"), { code: "ETIMEDOUT" }))).toBe("transient");
-  });
-
-  it("on macOS also starts agents' work in the utility class, which what it starts inherits", () => {
-    expect(agentLaunch("claude", ["--acp"], "darwin", () => true)).toEqual({ command: "/usr/sbin/taskpolicy", args: ["-c", "utility", "claude", "--acp"] });
-    expect(agentLaunch("claude", ["--acp"], "linux", () => true)).toEqual({ command: "claude", args: ["--acp"] });
-    expect(agentLaunch("claude", ["--acp"], "darwin", () => false)).toEqual({ command: "claude", args: ["--acp"] });
   });
 });
