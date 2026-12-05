@@ -8,6 +8,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { McpServerConfig } from "../settings.js";
 import { backendCommand, commandExists, type BackendCommand } from "./backends.js";
 import { BackendError, BackendExitedError } from "../runtime/errors.js";
+import { lowerPriority } from "../runtime/priority.js";
 
 /** Per backend, the arguments that worked last (when it has alternatives for older versions). */
 const workingArgs = new Map<string, string[]>();
@@ -141,11 +142,13 @@ const UNSANDBOXED_MODES = ["agent-full-access"];
 
 /** Every open backend session, so a shutdown can close them all. */
 const open = new Set<AcpSession>();
-const INIT_TIMEOUT_MS = 90_000;
+const INIT_TIMEOUT_MS = 180_000;
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let t: NodeJS.Timeout;
-  return Promise.race([p, new Promise<T>((_, rej) => (t = setTimeout(() => rej(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms)))]).finally(() => clearTimeout(t));
+  // ETIMEDOUT: retried quietly like other passing trouble. Mostly a machine too busy to start the backend in time.
+  const timedOut = () => Object.assign(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`), { code: "ETIMEDOUT" });
+  return Promise.race([p, new Promise<T>((_, rej) => (t = setTimeout(() => rej(timedOut()), ms)))]).finally(() => clearTimeout(t));
 }
 
 /**
@@ -201,6 +204,7 @@ export class AcpSession {
       env: { ...process.env, ...opts.env },
       detached: true,
     });
+    lowerPriority(proc.pid);
     const stderrTail: string[] = [];
     proc.stderr?.setEncoding("utf8");
     proc.stderr?.on("data", (chunk: string) => {

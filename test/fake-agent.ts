@@ -7,7 +7,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { Readable, Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, getPriority } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -102,6 +102,12 @@ async function turn(sessionId: string, text: string, cx: any): Promise<acp.Promp
   if (/RATE_LIMITED_TURN/.test(text)) throw new acp.RequestError(-32603, "Internal error", { errorKind: "rate_limit", message: "You've hit your session limit" }); // Claude's shape
   if (/OVERLOADED_TURN/.test(text)) throw new acp.RequestError(-32603, "Internal error", { errorKind: "overloaded", message: "API Error: 529" }); // Claude's shape
   if (/FAIL_TURN/.test(text) && !/RECOVERED/.test(text)) throw new acp.RequestError(-32603, "Internal error", { message: "scripted failure" });
+  if (/REPORT_NICE/.test(text)) {
+    // The priority the backend and what it starts (a shell running a build, say) run at.
+    const out = join(s.cwd, "nice-child.txt");
+    spawn(process.execPath, ["-e", `require("fs").writeFileSync(${JSON.stringify(out)}, String(require("os").getPriority()))`], { stdio: "ignore" });
+    writeFileSync(join(s.cwd, "nice.txt"), String(getPriority()));
+  }
   if (/SAVE_ON_EXIT/.test(text)) {
     // Like a CLI the backend runs underneath (Claude Code), which saves the session as it shuts down,
     // after the backend itself has exited. Same process group, not detached.

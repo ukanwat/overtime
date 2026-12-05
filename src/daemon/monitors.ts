@@ -7,6 +7,7 @@ import { home } from "../paths.js";
 import type { Store } from "../store/store.js";
 import type { Monitor } from "../store/types.js";
 import { sandboxLaunch } from "../runtime/sandbox.js";
+import { lowerPriority } from "../runtime/priority.js";
 
 export interface MonitorEvents {
   /** The monitor fired: wake the agent with this output. */
@@ -192,6 +193,7 @@ export class MonitorRunner {
       // Can't start: a failure like any other, retried with the same back-off (and reported at the third).
       if ("error" in l) return void this.failed(r, l.error).then(restart);
       const proc = spawn(l.command, l.args, { cwd: this.cwdFor(r.agent), stdio: ["ignore", "pipe", "pipe"], detached: true });
+      lowerPriority(proc.pid);
       r.proc = proc;
       if (proc.pid) {
         livePids.set(proc.pid, m.run);
@@ -286,6 +288,7 @@ function runOnce(cmd: string, cwd: string, timeoutMs: number, protect?: string[]
     const l = launch(cmd, protect, hide);
     if ("error" in l) return resolve({ code: 126, stdout: "", stderr: l.error });
     const p = spawn(l.command, l.args, { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    lowerPriority(p.pid);
     let stdout = "";
     let stderr = "";
     p.stdout?.on("data", (c) => (stdout = (stdout + c.toString()).slice(-200_000)));
