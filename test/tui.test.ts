@@ -1333,6 +1333,17 @@ describe("terminal app, with a scripted daemon", () => {
     expect(s).toContain("3  Close it");
   });
 
+  it("opens a link with a click where it's written", async () => {
+    const { t, seen, opened } = await open();
+    await seen("The flaky tui test");
+    const lines = (await t.screen()).split("\n");
+    const y = lines.findIndex((l) => l.includes("pull/212"));
+    expect(y).toBeGreaterThan(-1);
+    click(t, lines[y].indexOf("pull/212") + 2, y);
+    await until(async () => opened.length > 0, 3_000, "link opened");
+    expect(opened.at(-1)).toContain("pull/212");
+  });
+
   it("copies only the words you selected in the conversation: no agent list, divider or message bars", async () => {
     const { t, tui, seen } = await open();
     await seen("The flaky tui test");

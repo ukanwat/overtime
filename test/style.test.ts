@@ -147,6 +147,29 @@ describe("links in messages", () => {
   });
 });
 
+describe("links that Markdown changes", () => {
+  it("leave out the bold marks around a URL, also in messages saved before", async () => {
+    const { extractLinks } = await import("../src/store/store.js");
+    const { linkifyLines, markdownLines } = await import("../src/tui/app.js");
+    const text = "Live at **https://example.com/about** now.";
+    expect(extractLinks(text, "/")).toEqual([{ label: "https://example.com/about", target: "https://example.com/about", kind: "url" }]);
+    // An older message whose link kept the marks: still clickable, to the right address.
+    const out = linkifyLines(markdownLines(text, 80), [{ label: "https://example.com/about**", target: "https://example.com/about**", kind: "url" }]).join("\n");
+    expect(out).toContain("\x1b]8;;https://example.com/about\x07");
+  });
+
+  it("stay clickable on every line when a long link wraps", async () => {
+    const { linkifyLines, markdownLines } = await import("../src/tui/app.js");
+    const url = "https://example.com/" + "a".repeat(30) + "/" + "b".repeat(30) + "/c";
+    const lines = linkifyLines(markdownLines(`Open ${url} to see it.`, 40), [{ label: url, target: url, kind: "url" }]);
+    const linked = lines.filter((l) => l.includes(`\x1b]8;;${url}\x07`));
+    expect(linked.length).toBeGreaterThan(1);
+    // Every part of the link is inside one, so a click anywhere on it opens it.
+    const parts = lines.map((l) => [...l.matchAll(/\x1b\]8;;[^\x07]+\x07(.*?)\x1b\]8;;\x07/g)].map((m) => m[1].replace(/\x1b\[[0-9;]*m/g, "")).join("")).join("");
+    expect(parts).toBe(url);
+  });
+});
+
 describe("when something happens next", () => {
   it("names a weekday only in the coming week, and the date further out", () => {
     vi.useFakeTimers();

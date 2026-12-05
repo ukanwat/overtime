@@ -153,6 +153,57 @@ type Overlay =
   | { kind: "pick"; title: string; items: PickItem[]; idx: number; loading?: string; back?: boolean | SettingsOverlay }
   | { kind: "confirm"; title: string; body: string[]; yes: string; run: () => Promise<void>; danger?: boolean; focus: 0 | 1 };
 
+type LinkLike = { label: string; target: string; kind: string };
+
+/**
+ * Markdown around a URL (**https://…**) isn't part of it. Older messages kept the marks in the link,
+ * so once the text showed in bold the link no longer matched it.
+ */
+function cleanLinks(links: LinkLike[]): LinkLike[] {
+  return links.map((l) => (l.kind === "url" ? { ...l, label: trimMarks(l.label), target: trimMarks(l.target) } : l));
+}
+const trimMarks = (url: string) => url.replace(/[*_~]+$/, "").replace(/[.,;:!?]+$/, "");
+
+const STYLE_RE = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07/g;
+
+/**
+ * linkify for wrapped lines (Markdown): a link too long for one line is clickable on every line it
+ * runs over, not only when it fits on one.
+ */
+export function linkifyLines(lines: string[], links: LinkLike[] | undefined, home = process.env.HOME): string[] {
+  const out = lines.map((l) => linkify(l, links, home));
+  if (!links?.length) return out;
+  const plain = lines.map((l) => l.replace(STYLE_RE, ""));
+  for (const l of cleanLinks(links)) {
+    const label = l.label;
+    const url = l.kind === "url" ? l.target : pathToFileURL(l.target).href;
+    for (let i = 0; i < lines.length - 1; i++) {
+      // The end of this line starts the link, and the next lines carry on with the rest of it.
+      let k = Math.min(plain[i].length, label.length - 1);
+      while (k >= 4 && !plain[i].endsWith(label.slice(0, k))) k--;
+      if (k < 4) continue;
+      const pieces: [number, string][] = [[i, label.slice(0, k)]];
+      let rest = label.slice(k);
+      let j = i + 1;
+      for (; rest && j < lines.length; j++) {
+        const next = plain[j].trimStart();
+        if (!next) break;
+        const take = next.startsWith(rest) ? rest : rest.startsWith(next) ? next : "";
+        if (!take) break;
+        pieces.push([j, take]);
+        rest = rest.slice(take.length);
+      }
+      if (rest) continue;
+      for (const [n, piece] of pieces) {
+        const at = n === i ? out[n].lastIndexOf(piece) : out[n].indexOf(piece);
+        if (at >= 0) out[n] = out[n].slice(0, at) + link(url, underline(piece)) + out[n].slice(at + piece.length);
+      }
+      i = j - 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Links and paths in a message, clickable right where they're written (underlined), instead of a
  * separate list under it. Longest first, through placeholders, so a link inside a longer one stays whole.
@@ -160,7 +211,7 @@ type Overlay =
 export function linkify(text: string, links: { label: string; target: string; kind: string }[] | undefined, home = process.env.HOME): string {
   if (!links?.length) return text;
   const seen = new Set<string>();
-  const sorted = links.filter((l) => l.label && !seen.has(l.label) && seen.add(l.label)).sort((a, b) => b.label.length - a.label.length);
+  const sorted = cleanLinks(links).filter((l) => l.label && !seen.has(l.label) && seen.add(l.label)).sort((a, b) => b.label.length - a.label.length);
   const slots: string[] = [];
   let out = text;
   for (const l of sorted) {
@@ -2371,7 +2422,7 @@ export class App implements Component {
       // The whole question, wrapped, never cut: it's what you're answering. (When it was asked is on the rule above.)
       const title = card ? q.title?.trim() || `${parts.length} questions for you` : hq.title;
       wrap(`${yellow(bold("?"))} ${bold(title)}`, inner - 2).forEach((l, i) => rows.push({ s: line(i ? `  ${l}` : l) }));
-      if (!card && hq.body) for (const l of markdownLines(hq.body, inner - 6)) rows.push({ s: line(`  ${linkify(l, q.links)}`), detail: true });
+      if (!card && hq.body) for (const l of linkifyLines(markdownLines(hq.body, inner - 6), q.links)) rows.push({ s: line(`  ${l}`), detail: true });
       // A blank row between what it asks and what you can answer, and before the keys: three parts, easy to tell apart.
       const gap: Row = { s: line(""), detail: true };
       parts.forEach((p, i) => {
@@ -2563,13 +2614,13 @@ export class App implements Component {
           body.push(`  ${muted(bold(`${m.fromAgent} → ${m.toAgent}`))}  ${muted(stamp(m.t))}${muted("  · between agents")}`);
           const ind = (s: string) => "  " + faint("│") + " " + s;
           // Formatted like the agent's own messages (Markdown), so the two never read as different kinds of text.
-          for (const l of markdownLines(m.text, inner)) body.push(ind(linkify(l, m.links)));
+          for (const l of linkifyLines(markdownLines(m.text, inner), m.links)) body.push(ind(l));
         } else if (m.kind === "alert") {
           const line = (s: string) => `  ${red("┃")} ${s}`;
           if (body.length && body.at(-1) !== "") body.push("");
           const ha = headed(m, "Something went wrong");
           body.push(line(`${red(bold(ha.title))}  ${muted(stamp(m.t))}${m.from === "overtime" ? muted("  · from Overtime") : ""}`));
-          if (ha.body) for (const l of markdownLines(ha.body, inner - 4)) body.push(line(linkify(l, m.links)));
+          if (ha.body) for (const l of linkifyLines(markdownLines(ha.body, inner - 4), m.links)) body.push(line(l));
           t = this.pushExtras(m, body, bodyHits, w, t, line);
           body.push("");
         } else {
@@ -2585,7 +2636,7 @@ export class App implements Component {
           const text = m.kind === "report" && m.title && m.text.startsWith(m.title) ? m.text.slice(m.title.length).trim() : m.text;
           // The agent's words as Markdown (bold, italics, lists, quotes, code, tables); Overtime's notes plain.
           if (text) {
-            const lines = m.from === "overtime" ? paras(linkify(muted(text), m.links)) : markdownLines(text, inner).map((l) => linkify(l, m.links));
+            const lines = m.from === "overtime" ? paras(linkify(muted(text), m.links)) : linkifyLines(markdownLines(text, inner), m.links);
             for (const l of lines) body.push(ind(l));
           }
           t = this.pushExtras(m, body, bodyHits, w, t, ind);

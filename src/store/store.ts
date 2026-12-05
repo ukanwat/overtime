@@ -38,21 +38,22 @@ export function parseDuration(s: string | number): number {
 }
 
 const PATH_RE = /(?:^|[\s(`"'])((?:~|\/)[^\s`"')]+)/g;
-const URL_RE = /\bhttps?:\/\/[^\s`"')<>]+/g;
+const URL_RE = /\bhttps?:\/\/[^\s`"')<>*]+/g;
 
 /** Turn paths and URLs in a message into links. Paths are only linked if they exist. */
 export function extractLinks(text: string, baseDir: string): Link[] | undefined {
   const links: Link[] = [];
   const seen = new Set<string>();
   for (const m of text.matchAll(URL_RE)) {
-    const url = m[0].replace(/[.,;:!?]+$/, "");
+    // Not the Markdown or punctuation around it: **https://…**, (https://…), https://….
+    const url = m[0].replace(/[.,;:!?_~]+$/, "");
     if (!seen.has(url)) {
       seen.add(url);
       links.push({ label: url, target: url, kind: "url" });
     }
   }
   for (const m of text.matchAll(PATH_RE)) {
-    const raw = m[1].replace(/[.,;:!?]+$/, "");
+    const raw = m[1].replace(/[*_~]+$/, "").replace(/[.,;:!?]+$/, "");
     const abs = raw.startsWith("~") ? join(process.env.HOME ?? "", raw.slice(1)) : isAbsolute(raw) ? raw : resolve(baseDir, raw);
     if (seen.has(abs) || !existsSync(abs)) continue;
     seen.add(abs);
