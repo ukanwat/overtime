@@ -8,7 +8,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { McpServerConfig } from "../settings.js";
 import { backendCommand, commandExists, type BackendCommand } from "./backends.js";
 import { BackendError, BackendExitedError } from "../runtime/errors.js";
-import { lowerPriority } from "../runtime/priority.js";
+import { agentLaunch, lowerPriority } from "../runtime/priority.js";
 
 /** Per backend, the arguments that worked last (when it has alternatives for older versions). */
 const workingArgs = new Map<string, string[]>();
@@ -198,7 +198,8 @@ export class AcpSession {
     const cmd = sandboxLaunch(base.command, base.args, protect, opts.hide ?? [], opts.writeLayers ?? []);
     if ((protect.length || opts.writeLayers?.length) && !cmd.sandboxed) throw new SandboxUnavailableError(cmd.why ?? "the sandbox can't start here");
     // Its own process group, so closing it also ends everything it started (CLI, MCP servers, shells).
-    const proc = spawn(cmd.command, cmd.args, {
+    const run = agentLaunch(cmd.command, cmd.args);
+    const proc = spawn(run.command, run.args, {
       cwd: opts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...opts.env },

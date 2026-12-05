@@ -7,7 +7,7 @@ import { home } from "../paths.js";
 import type { Store } from "../store/store.js";
 import type { Monitor } from "../store/types.js";
 import { sandboxLaunch } from "../runtime/sandbox.js";
-import { lowerPriority } from "../runtime/priority.js";
+import { agentLaunch, lowerPriority } from "../runtime/priority.js";
 
 export interface MonitorEvents {
   /** The monitor fired: wake the agent with this output. */
@@ -280,7 +280,7 @@ function killTree(p: ChildProcess): void {
 /** A watch's shell, with the agent's protected paths read-only. Protection that can't be enforced is an error, never a silent bypass. */
 function launch(cmd: string, protect: string[] = [], hide: string[] = []): { command: string; args: string[] } | { error: string } {
   const l = sandboxLaunch("/bin/sh", ["-c", cmd], protect, hide);
-  return !protect.length || l.sandboxed ? l : { error: `Can't protect the paths in your settings: ${l.why}` };
+  return !protect.length || l.sandboxed ? agentLaunch(l.command, l.args) : { error: `Can't protect the paths in your settings: ${l.why}` };
 }
 
 function runOnce(cmd: string, cwd: string, timeoutMs: number, protect?: string[], hide?: string[]): Promise<{ code: number; stdout: string; stderr: string }> {

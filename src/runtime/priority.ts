@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { setPriority } from "node:os";
 
 /**
@@ -16,4 +17,17 @@ export function lowerPriority(pid: number | undefined): void {
   } catch {
     // Already gone, or not allowed here: it runs at normal priority, as before.
   }
+}
+
+const TASKPOLICY = "/usr/sbin/taskpolicy";
+
+/**
+ * How to start agents' work on this machine. On macOS a nice value is only a mild nudge: with hundreds of
+ * jobs waiting for the CPU, Overtime itself (and the app) still waited behind them. So there it also runs
+ * in macOS's "utility" class, below anything the person uses directly, which everything it starts
+ * inherits. It still gets all the CPU that's free.
+ */
+export function agentLaunch(command: string, args: string[], platform = process.platform, has = existsSync): { command: string; args: string[] } {
+  if (platform !== "darwin" || !has(TASKPOLICY)) return { command, args };
+  return { command: TASKPOLICY, args: ["-c", "utility", command, ...args] };
 }
