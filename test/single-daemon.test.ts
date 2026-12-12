@@ -45,8 +45,9 @@ describe("several daemons starting at once", () => {
       // Every other daemon has given up.
       const log = await until(async () => {
         const l = readFileSync(paths.daemonLog(), "utf8").slice(seen);
-        return count(l, "another daemon is running; exiting") >= N - 1 && l;
-      }, 30_000, "the other daemons to exit");
+        // And the winner has said it's ready: it answers ping before its start is written down.
+        return count(l, "another daemon is running; exiting") >= N - 1 && l.includes("overtimed ready") && l;
+      }, 30_000, "the other daemons to exit and the winner to be ready");
       expect(count(log, "runtime started"), `round ${round} (${leftover}):\n${log}`).toBe(1);
       expect(count(log, "overtimed ready")).toBe(1);
       expect(count(log, "another daemon is running; exiting")).toBe(N - 1);

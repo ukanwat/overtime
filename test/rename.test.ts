@@ -75,6 +75,8 @@ describe("renaming an agent", () => {
     await until(async () => (await store.monitors()).find((x) => x.id === m.id)?.job?.pid ?? null, 10_000, "job started");
     await rt.renameAgent("tracker", "sweeper");
     await until(async () => (readFileSync(join(paths.meta("sweeper"), "inbox-delivered.jsonl"), "utf8").includes("Job finished (exit 0)") || (await rt.store("sweeper").inbox()).some((i: any) => /Job finished \(exit 0\)/.test(i.text)) ? true : null), 30_000, "job end reached the new name");
+    // The job's end woke it: let that turn finish before renaming it back.
+    await until(async () => ((await state("sweeper")).status !== "working" && !(await rt.store("sweeper").inbox()).length && !(rt as any).mainRunning.has("sweeper") ? true : null), 30_000, "settled after the job");
     await rt.renameAgent("sweeper", "tracker");
   });
 
