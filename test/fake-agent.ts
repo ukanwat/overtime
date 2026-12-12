@@ -305,6 +305,12 @@ async function turn(sessionId: string, text: string, cx: any): Promise<acp.Promp
       else if (/SPAWN_TOOLWAIT/.test(text) && names.includes("spawn")) await t.call("spawn", { task: "TOOLWAIT write result.txt" });
       else if (/SPAWN/.test(text) && names.includes("spawn")) await t.call("spawn", { task: "write result.txt" });
       // Carried on after Overtime restarted, it finishes: what it was doing slowly was cut off by the restart.
+      if (/GO_QUIET/.test(text) && !/went quiet/.test(text)) {
+        // As a backend did: a tool call it never marks finished, its last words, then nothing, and no end.
+        await cx.notify(acp.methods.client.session.update, { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "quiet-1", title: "ls", kind: "execute", status: "in_progress" } as any });
+        await say("all done, I'll check on it later");
+        if (await slow()) return { stopReason: "cancelled" };
+      }
       if (/SLOW/.test(text) && !/SPAWN_SLOW/.test(text) && !/Helper result/.test(text) && !/Overtime restarted/.test(text) && (await slow())) return { stopReason: "cancelled" };
       if (/WATCH_LONG/.test(text)) await t.call("wake", { watch: "for i in 1 2 3; do echo tick $i; sleep 1; done; sleep 600", reason: "long test", cooldown: "1s" });
       if (/WATCH_REPEAT/.test(text)) await t.call("wake", { watch: "cat watched.txt 2>/dev/null || echo none", every: "10s", reason: "repeat test", cooldown: "1s" });

@@ -98,6 +98,8 @@ export class UsageLimitError extends Error {
 
 /** A turn that didn't finish: cancelled, aborted or past its deadline. Its work must not count as done. */
 export class TurnIncompleteError extends Error {
+  /** ETIMEDOUT: the backend went quiet without ending its turn (see QUIET_MS). */
+  code?: string;
   /** Whether the agent was sent this turn's prompt before it stopped (so it saw what it was handed). */
   constructor(message: string, readonly promptSent = false) {
     super(message);
@@ -123,6 +125,8 @@ export function sessionPreamble(agent: Agent, kind: "main" | "chat" = "main"): s
 }
 
 const KILL_GRACE_MS = 20_000;
+/** How long a backend may send nothing, with no tool running, before its turn is taken as over. */
+export const QUIET_MS = Number(process.env.OVERTIME_QUIET_MS) || 10 * 60_000;
 
 /**
  * Claude reports compacting a session's context as a tool call of its own, named "compact" (the ACP
@@ -169,14 +173,25 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   // One deadline and one cancel path for the whole turn, including starting the backend.
   // Cancel politely first; if the backend ignores it, kill it, so a turn can never hang.
   let killTimer: NodeJS.Timeout | undefined;
-  const stop = (why: string) => {
+  // Set when the backend went quiet without ending its turn: passing trouble, retried, not a failure.
+  let stoppedCode: string | undefined;
+  const stop = (why: string, code?: string) => {
     if (stopped) return;
     stopped = why;
+    stoppedCode = code;
     void record("stopped", { why });
     if (session) void session.cancel();
     killTimer = setTimeout(() => void session?.close(), KILL_GRACE_MS);
   };
   const deadline = o.timeoutMs ? setTimeout(() => stop(`ran past its ${Math.round(o.timeoutMs! / 60000)}-minute limit`), o.timeoutMs) : undefined;
+  const incomplete = (why: string, sent = false) => Object.assign(new TurnIncompleteError(why, sent), stoppedCode ? { code: stoppedCode } : {});
+  // A backend that has stopped sending anything, with no tool running, has stopped without saying so
+  // (it happened: its last words were sent, but never the end of its turn). After QUIET_MS it's ended.
+  const tools = new Set<string>();
+  let heard = Date.now();
+  const quiet = setInterval(() => {
+    if (!stopped && promptSent && !tools.size && Date.now() - heard > QUIET_MS) stop(`${eff.backend} went quiet for ${Math.round(QUIET_MS / 60000)} minutes without ending its turn`, "ETIMEDOUT");
+  }, Math.min(15_000, Math.max(500, QUIET_MS / 3)));
   const onAbort = () => stop("cancelled");
   o.signal?.addEventListener("abort", onAbort);
 
@@ -208,6 +223,14 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
       env: { [AGENT_MARKER]: agent.name, ...(await isolationEnv(eff.backend, paths.meta(agent.name))), ...piEnv },
       mcpServers,
       onUpdate: (u) => {
+        heard = Date.now();
+        const tc = u as any;
+        if ((u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && typeof tc.toolCallId === "string") {
+          if (tc.status === "completed" || tc.status === "failed") tools.delete(tc.toolCallId);
+          else if (u.sessionUpdate === "tool_call") tools.add(tc.toolCallId);
+        }
+        // Talking again: whatever it called has returned, whether or not the backend said so.
+        if (u.sessionUpdate === "agent_message_chunk") tools.clear();
         if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") {
           // Text from separate messages (with tool calls between) becomes separate paragraphs, not one run-on line.
           if (afterTool && reply && !/\s$/.test(reply)) reply += "\n\n";
@@ -245,7 +268,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
       // its last lines come with the error itself.
       onStderr: (line) => void record("stderr", line),
     });
-    if (stopped) throw new TurnIncompleteError(stopped);
+    if (stopped) throw incomplete(stopped);
 
     let fresh = true;
     if (o.resumeSessionId) fresh = !(await session.loadSession(o.resumeSessionId));
@@ -275,7 +298,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
       }
       void record("thinking", { wanted: eff.thinking, ok: got === "ok", result: got, offered: session.thinkingLevels().map((l) => l.id) });
     }
-    if (stopped) throw new TurnIncompleteError(stopped);
+    if (stopped) throw incomplete(stopped);
     o.onSession?.(session.sessionId, fresh);
     const now = new Date();
     // Protected paths go in every turn's header, so a change reaches a session that is being continued.
@@ -300,7 +323,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     } catch (e) {
       const lim = limitRejected as { resetsAt: Date | null } | null;
       if (lim) throw new UsageLimitError(eff.backend, lim.resetsAt, eff.model ?? null);
-      if (stopped) throw new TurnIncompleteError(stopped, promptSent);
+      if (stopped) throw incomplete(stopped, promptSent);
       // A usage limit, whichever backend says so: noted for the backend and model, so every agent on
       // that model waits (see blockedUntil), and reported as a limit rather than a failure.
       // Claude reports a used-up subscription limit with the same error kind as a passing rate limit.
@@ -341,7 +364,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     await record("end", { stopReason: res.stopReason, usage: res.usage ?? null, sessionCost, context });
     const u = res.usage;
     // A cancelled turn the backend reported nothing for has nothing to count: no row, rather than an empty one.
-    if ((stopped || res.stopReason === "cancelled") && sessionCost == null && !u) throw new TurnIncompleteError(stopped ?? "the backend cancelled the turn", true);
+    if ((stopped || res.stopReason === "cancelled") && sessionCost == null && !u) throw incomplete(stopped ?? "the backend cancelled the turn", true);
     const usage2 = await recordTurnUsage(agent.name, {
       runId,
       kind: o.kind,
@@ -357,7 +380,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     // It got through: a limit recorded for this backend and model is over, for every agent on that model.
     await clearLimit(eff.backend, eff.model);
     if (o.kind === "main") await updateState(agent.name, { mainSessionId: session.sessionId, mainSessionBackend: eff.backend, mainSessionModel: eff.model ?? null, lastRunAt: new Date().toISOString() });
-    if (stopped || res.stopReason === "cancelled") throw new TurnIncompleteError(stopped ?? "the backend cancelled the turn", true);
+    if (stopped || res.stopReason === "cancelled") throw incomplete(stopped ?? "the backend cancelled the turn", true);
     return { runId, sessionId: session.sessionId, fresh, reply: reply.trim(), stopReason: res.stopReason, usage: res.usage ?? null, backend: eff.backend, usage2, context, modelIssue, thinkingIssue, compacted };
   } catch (e: any) {
     await record("error", { message: String(e?.message ?? e) });
@@ -372,6 +395,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     if (deadline) clearTimeout(deadline);
     if (killTimer) clearTimeout(killTimer);
     o.signal?.removeEventListener("abort", onAbort);
+    clearInterval(quiet);
     if (session) await session.close();
     if (own) {
       const { restored, kept, uncopied } = await own.undo().catch(() => ({ restored: [] as string[], kept: [] as string[], uncopied: [] as string[] }));

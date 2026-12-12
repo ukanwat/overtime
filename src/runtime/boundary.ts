@@ -15,6 +15,13 @@ export class StepBoundary {
 
   /** Feed it every update of the turn. */
   update(u: SessionUpdate): void {
+    // Talking again: its tool calls have returned, even one the backend never marked finished (that
+    // happened, and a message for it then waited forever).
+    if (u.sessionUpdate === "agent_message_chunk") {
+      this.inFlight.clear();
+      if (this.pending) this.fire();
+      return;
+    }
     if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
     const tc = u as any;
     if (typeof tc.toolCallId !== "string") return;
