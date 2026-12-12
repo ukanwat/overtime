@@ -148,6 +148,11 @@ export interface Monitor {
   lastOutput: string | null;
   failures: number;
   status: "active" | "failing" | "removed";
+  /**
+   * A background job (wake run=…): its command runs once, outliving turns and Overtime restarts, its
+   * output in log. Lines matching on (a regex) wake the agent, and so does its end (exit code in exitFile).
+   */
+  job?: { on: string | null; log: string; exitFile: string; pid: number | null; offset: number; startedAt: string | null };
 }
 
 export interface Decision {

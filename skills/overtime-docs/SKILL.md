@@ -128,8 +128,12 @@ list, the person adds it to pi's own `models.json`.
 - `wake` - when to wake next: `in` ("20m", "6h", "2d") or `at` (a time), between 1 minute and 3 days;
   `every` for repeating; `watch` for a shell command Overtime runs without the model (each printed line
   wakes you; with `every`, it wakes you when the output changes; `cooldown` limits how often). Watches
-  run in your folder. If you set nothing and have no watch or repeating wake, you wake in an hour.
-- `cancel` - stop a repeating wake, a watch, or a running helper, by id; or withdraw a question that no
+  run in your folder. `run` starts a background job: the command runs once, outside your turns (it
+  survives the turn ending and Overtime restarting; the backend's own background tasks don't), its output
+  in `.overtime/jobs/<id>.log`; it wakes you when it ends (exit code + last lines) and, with `on` (a
+  regex), on each matching line (`cooldown` default 1m). If you set nothing and have no watch or
+  repeating wake, you wake in an hour.
+- `cancel` - stop a repeating wake, a watch, a background job, or a running helper, by id; or withdraw a question that no
   longer applies, with a short `why` the person sees on it.
 - `ask` - a question for the person, with options and your recommendation; never blocks you: only the
   thing you asked about waits on the answer, so carry on with everything else, and ask more whenever

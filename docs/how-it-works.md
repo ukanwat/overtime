@@ -64,6 +64,10 @@ settings.json, for every agent) turns it off. The older names `reflect` and `ref
 one minute and three days ahead. It can wake on a schedule ("every day at 9") or on events: a
 *watch* is a small script that Overtime runs without the model, and every line it prints wakes the
 agent, so `tail -F app.log | grep ERROR` reacts within moments and costs nothing while quiet.
+Long jobs run as *background jobs* (`wake run=…`): Overtime runs the command outside the agent's
+turns, so a 10-minute sweep keeps going after the turn ends (and through an Overtime restart), keeps
+its output in a log, and wakes the agent on the lines it asked about (`on="progress|ERROR"`) and when
+it ends, with its exit code. A backend's own background tasks end with the turn.
 Messages from you, answers and finished helpers always wake it early.
 
 **It never stops to wait for you.** When something is genuinely yours to decide, the agent asks,
@@ -125,8 +129,8 @@ Deliberately few, because every tool costs context on every turn:
 
 | Tool | For |
 |---|---|
-| `wake` | when to wake next: at a time, after a delay, repeatedly, or on a watch |
-| `cancel` | stop a repeating wake-up, a watch or a running helper, or withdraw a question |
+| `wake` | when to wake next: at a time, after a delay, repeatedly, on a watch, or when a background job (`run`) reports or ends |
+| `cancel` | stop a repeating wake-up, a watch, a background job or a running helper, or withdraw a question |
 | `ask` | a question for you, or a card of several, without stopping work |
 | `send` | message you (a reply, a report, files to share), or set the one-line status next to its name |
 | `spawn` | start a helper (up to 6 at once) |

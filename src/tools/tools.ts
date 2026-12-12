@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolContext, ToolHost } from "./host.js";
@@ -60,6 +60,7 @@ export function registerTools(mcp: McpServer, ctx: ToolContext, host: ToolHost):
 - at / in: once, at a time ("2026-10-04T09:00:00Z") or after a delay ("20m", "6h", "2d"). Between ${MIN_SLEEP_MS / 60000} minute and ${MAX_SLEEP_MS / 86400000} days. Set this before ending a turn.
 - every: repeatedly, e.g. "1d". Minimum 1 minute. With at, the first time it fires (every "1d" at "2026-10-04T09:00:00+05:30" is every day at 9).
 - watch: a shell command Overtime runs for you in your folder, without the model, that wakes you when something happens. Alone, it keeps running and every line it prints wakes you (e.g. "tail -F app.log | grep --line-buffered ERROR"). With every, it runs on that schedule and wakes you when its output changes.
+- run: a background job. A shell command Overtime runs once in your folder, outside your turns, so it keeps going after your turn or session ends, and after Overtime restarts (your backend's own background tasks, like Bash run_in_background or Monitor, end with your turn: use run for anything longer). Its output goes to a log file. It wakes you when it ends, with its exit code and last lines, and, with on (a regex), on each output line that matches (e.g. on "ERROR|DONE|progress"). Not restarted when it ends. Stop it early with cancel.
 Messages, answers and finished helpers always wake you early.`,
         inputSchema: {
           reason: z.string().describe("Why: a note to your future self, shown when it fires."),
@@ -67,10 +68,20 @@ Messages, answers and finished helpers always wake you early.`,
           in: z.string().optional(),
           every: z.string().optional(),
           watch: z.string().optional(),
-          cooldown: z.string().optional().describe('For watch: least time between wake-ups (default "10m").'),
+          run: z.string().optional(),
+          on: z.string().optional().describe("For run: a regex; each output line matching it wakes you (none: only its end does)."),
+          cooldown: z.string().optional().describe('For watch and run: least time between wake-ups (default "10m" for watch, "1m" for run; a run\'s end always wakes you at once).'),
         },
       },
-      safe(async ({ reason, at, in: delay, every, watch, cooldown }) => {
+      safe(async ({ reason, at, in: delay, every, watch, run, on, cooldown }) => {
+        if (run) {
+          const m = await store.addMonitor({ run, everyMs: null, why: reason, cooldownMs: cooldown ? parseDuration(cooldown) : 60_000 });
+          const log = join(dir, ".overtime", "jobs", `${m.id}.log`);
+          await store.patchMonitor(m.id, { job: { on: on?.trim() || null, log, exitFile: `${log}.exit`, pid: null, offset: 0, startedAt: null } });
+          host.startMonitor(ctx.agent, m.id);
+          host.changed(ctx.agent, "monitors");
+          return ok(`Started background job ${m.id}. Output: ${log}. It wakes you when it ends${on?.trim() ? ` and on lines matching /${on.trim()}/` : ""}; stop it with cancel ${m.id}.`);
+        }
         if (watch) {
           const everyMs = every ? Math.max(10_000, parseDuration(every)) : null;
           const m = await store.addMonitor({ run: watch, everyMs, why: reason, cooldownMs: cooldown ? parseDuration(cooldown) : 10 * 60_000 });
@@ -88,7 +99,7 @@ Messages, answers and finished helpers always wake you early.`,
         let target: Date;
         if (at) target = new Date(at);
         else if (delay) target = new Date(Date.now() + parseDuration(delay));
-        else return fail("Give one of: at, in, every, watch.");
+        else return fail("Give one of: at, in, every, watch, run.");
         if (Number.isNaN(target.getTime())) return fail(`Couldn't read "${at}" as a time.`);
         const clamped = clampWake(target);
         await store.setWake(clamped, reason, true);

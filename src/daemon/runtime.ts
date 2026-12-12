@@ -471,7 +471,7 @@ export class Runtime extends EventEmitter implements ToolHost {
   }
 
   stopMonitor(agent: string, id: string): void {
-    this.monitors.stop(agent, id);
+    this.monitors.stop(agent, id, true);
   }
 
   // ---------- the clock ----------
@@ -2015,7 +2015,10 @@ export class Runtime extends EventEmitter implements ToolHost {
   // ---------- monitors ----------
 
   private async monitorFired(agent: string, m: Monitor, output: string): Promise<void> {
-    await this.store(agent).pushInbox({ type: "monitor", text: `Monitor ${m.id} fired.\nYou set it because: ${m.why}\nOutput:\n${output.slice(0, 8000)}`, data: { monitorId: m.id } });
+    const text = m.job
+      ? `Background job ${m.id}: ${output.startsWith("Job ") ? "" : "new matching output.\n"}${output.slice(0, 8000)}\nYou started it because: ${m.why}\nCommand: ${m.run.slice(0, 300)}`
+      : `Monitor ${m.id} fired.\nYou set it because: ${m.why}\nOutput:\n${output.slice(0, 8000)}`;
+    await this.store(agent).pushInbox({ type: "monitor", text, data: { monitorId: m.id } });
     this.changed(agent, "monitors");
     this.wakeMain(agent, `monitor fired: ${m.why}`);
   }
@@ -2043,7 +2046,8 @@ export class Runtime extends EventEmitter implements ToolHost {
 
   async stopAgent(name: string): Promise<void> {
     await updateState(name, { status: "stopped", nextWake: null, activity: "stopped" });
-    this.monitors.stopAgent(name);
+    // Its background jobs end too: a stopped agent does nothing.
+    this.monitors.stopAgent(name, true);
     // Cancel whatever it's running now: its main turn and helpers, including helpers waiting to retry.
     // Its signal stays fired until it's started again (see signalFor).
     const c = this.agentAborts.get(name);

@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, fstatSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { home } from "../paths.js";
 import type { Store } from "../store/store.js";
 import type { Monitor } from "../store/types.js";
@@ -33,6 +33,8 @@ interface Running {
   /** When it last woke the agent, and its cooldown: kept here so a burst of lines is judged at once, not after a file read. */
   lastFiredAt: number;
   cooldownMs: number;
+  /** A background job's process group (its pid), when it's one. */
+  jobPid?: number;
 }
 
 const RUN_TIMEOUT_MS = 2 * 60_000;
@@ -120,12 +122,17 @@ export class MonitorRunner {
       if (!m || r.stopped) return this.running.delete(k);
       r.lastFiredAt = m.lastFiredAt ? new Date(m.lastFiredAt).getTime() : 0;
       r.cooldownMs = m.cooldownMs;
-      if (m.everyMs) this.startRepeating(r, m);
+      if (m.job) this.startJob(r, m);
+      else if (m.everyMs) this.startRepeating(r, m);
       else this.startLong(r, m);
     });
   }
 
-  stop(agent: string, id: string): void {
+  /**
+   * Stop watching. A background job's process keeps running unless killJob: only a cancel, or the agent
+   * being stopped, ends it (an Overtime restart or a settings change just picks it up again).
+   */
+  stop(agent: string, id: string, killJob = false): void {
     const k = this.key(agent, id);
     const r = this.running.get(k);
     if (!r) return;
@@ -134,11 +141,16 @@ export class MonitorRunner {
     if (r.restartTimer) clearTimeout(r.restartTimer);
     if (r.cooldownTimer) clearTimeout(r.cooldownTimer);
     if (r.proc && r.proc.exitCode === null) killTree(r.proc);
+    if (killJob && r.jobPid) {
+      try {
+        process.kill(-r.jobPid, "SIGTERM");
+      } catch {}
+    }
     this.running.delete(k);
   }
 
-  stopAgent(agent: string): void {
-    for (const r of [...this.running.values()]) if (r.agent === agent) this.stop(agent, r.id);
+  stopAgent(agent: string, killJobs = false): void {
+    for (const r of [...this.running.values()]) if (r.agent === agent) this.stop(agent, r.id, killJobs);
   }
 
   stopAll(): void {
@@ -229,6 +241,85 @@ export class MonitorRunner {
     run();
   }
 
+  /**
+   * A background job: its command runs once in its own process group, writing to its log, with its exit
+   * code written when it ends, so it outlives turns and Overtime itself. Followed by reading the log:
+   * lines matching \`on\` wake the agent, and its end does, with the exit code and the last lines.
+   */
+  private startJob(r: Running, m: Monitor): void {
+    const job = m.job!;
+    const store = this.storeFor(r.agent);
+    const on = job.on ? safeRegex(job.on) : null;
+    if (!job.pid) {
+      mkdirSync(dirname(job.log), { recursive: true });
+      // The exit code is written by the shell that ran it, so it's known even if Overtime wasn't running then.
+      // In a subshell, so an \`exit\` in it still leaves the code to be written.
+      const wrapped = `(\n${m.run}\n) > ${shq(job.log)} 2>&1 < /dev/null; echo $? > ${shq(job.exitFile)}`;
+      const l = launch(wrapped, r.protect, r.hide);
+      if ("error" in l) return void this.endJob(r, m, `couldn't start: ${l.error}`);
+      const proc = spawn(l.command, l.args, { cwd: this.cwdFor(r.agent), stdio: "ignore", detached: true });
+      lowerPriority(proc.pid);
+      proc.unref();
+      proc.on("error", (e) => void this.endJob(r, m, `couldn't start: ${e.message}`));
+      job.pid = proc.pid ?? null;
+      job.startedAt = new Date().toISOString();
+      void store.patchMonitor(r.id, { job: { ...job } });
+    }
+    r.jobPid = job.pid ?? undefined;
+    let offset = job.offset;
+    let partial = "";
+    let busy = false;
+    const poll = async () => {
+      if (busy || r.stopped) return;
+      busy = true;
+      try {
+        const chunk = readFrom(job.log, offset);
+        if (chunk.length) {
+          offset += chunk.length;
+          const text = partial + chunk.toString("utf8");
+          const lines = text.split("\n");
+          partial = lines.pop() ?? "";
+          const hits = on ? lines.filter((x) => x.trim() && on.test(x)) : [];
+          if (hits.length) this.deliver(r, hits);
+          await store.patchMonitor(r.id, { job: { ...job, offset: offset - Buffer.byteLength(partial) } });
+        }
+        if (existsSync(job.exitFile)) {
+          const code = readFileSync(job.exitFile, "utf8").trim();
+          return void (await this.endJob(r, m, `finished (exit ${code || "?"})`));
+        }
+        if (job.pid && !alive(job.pid)) {
+          // Gone without writing its exit code: killed, or the Mac restarted. Look once more, then say so.
+          await new Promise((res) => setTimeout(res, 1_000));
+          if (!existsSync(job.exitFile)) return void (await this.endJob(r, m, "stopped before it finished (killed, or the computer restarted)"));
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    r.timer = setInterval(() => void poll(), 2_000);
+    void poll();
+  }
+
+  /** A job ended: wake the agent at once with how it ended and its last lines, then it's done. */
+  private async endJob(r: Running, m: Monitor, how: string): Promise<void> {
+    if (r.stopped) return;
+    if (r.timer) clearInterval(r.timer);
+    if (r.cooldownTimer) clearTimeout(r.cooldownTimer);
+    r.cooldownTimer = undefined;
+    const job = m.job!;
+    const started = job.startedAt ? new Date(job.startedAt).getTime() : NaN;
+    const took = Number.isFinite(started) ? ` after ${humanMs(Date.now() - started)}` : "";
+    const tail = lastLines(job.log, 20);
+    const held = r.held.length ? `\nMatching lines since the last wake-up:\n${r.held.join("\n")}` : "";
+    r.held = [];
+    const out = `Job ${how}${took}.${held}\nLast lines of its output:\n${tail || "(no output)"}\nFull output: ${job.log}`;
+    r.lastFiredAt = Date.now();
+    const fresh = await this.storeFor(r.agent).patchMonitor(r.id, { lastFiredAt: new Date(r.lastFiredAt).toISOString(), status: "removed" });
+    r.stopped = true;
+    this.running.delete(this.key(r.agent, r.id));
+    if (fresh) this.ev.fire(r.agent, fresh, out);
+  }
+
   private startRepeating(r: Running, m: Monitor): void {
     let busy = false;
     const tick = async () => {
@@ -303,4 +394,71 @@ function runOnce(cmd: string, cwd: string, timeoutMs: number, protect?: string[]
       resolve({ code: code ?? 1, stdout, stderr });
     });
   });
+}
+
+/** Single-quoted for the shell. */
+function shq(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** A regex from an agent; one that doesn't compile matches its text literally. */
+export function safeRegex(src: string): RegExp {
+  try {
+    return new RegExp(src);
+  } catch {
+    return new RegExp(src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  }
+}
+
+/** Whether a process (group leader) is still there. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === "EPERM";
+  }
+}
+
+/** What's been added to a file since an offset (empty if nothing, or no file yet). */
+function readFrom(file: string, offset: number): Buffer {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const size = fstatSync(fd).size;
+    if (size <= offset) return Buffer.alloc(0);
+    const n = Math.min(size - offset, 4 * 1024 * 1024);
+    const buf = Buffer.alloc(n);
+    readSync(fd, buf, 0, n, offset);
+    return buf;
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/** The last lines of a file (reading only its end). */
+function lastLines(file: string, n: number): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, 16 * 1024);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    return buf.toString("utf8").replace(/\s+$/, "").split("\n").slice(-n).join("\n");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+function humanMs(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
