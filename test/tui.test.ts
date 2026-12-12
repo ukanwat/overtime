@@ -15,7 +15,7 @@ const { DaemonClient } = await import("../src/daemon/client.js");
 const { runApp, quickChoice } = await import("../src/tui/app.js");
 const style = await import("../src/tui/style.js");
 
-const KEY = { enter: "\r", esc: "\x1b", up: "\x1b[A", down: "\x1b[B", tab: "\t", bs: "\x7f", pgup: "\x1b[5~", ctrlN: "\x0e", ctrlL: "\x0c", ctrlS: "\x13", ctrlT: "\x14", ctrlR: "\x12" };
+const KEY = { enter: "\r", esc: "\x1b", up: "\x1b[A", down: "\x1b[B", tab: "\t", bs: "\x7f", pgup: "\x1b[5~", ctrlN: "\x0e", ctrlL: "\x0c", ctrlS: "\x13", ctrlT: "\x14", ctrlR: "\x12", ctrlP: "\x10" };
 const paste = (s: string) => `\x1b[200~${s}\x1b[201~`;
 
 function seer(t: TestTerminal) {
@@ -144,7 +144,8 @@ describe("terminal app, against a real daemon", () => {
     t.press(KEY.tab);
     await seen("RUNS ON");
     await seen("Daily budget");
-    // Backend, Model, then Daily budget.
+    // Backend, Model, Thinking, then Daily budget.
+    t.press(KEY.down);
     t.press(KEY.down);
     t.press(KEY.down);
     t.press(KEY.enter);
@@ -620,6 +621,42 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("Created coder");
     expect(c.calls.find((x) => x.method === "new")?.params).toEqual({ name: "coder", backend: "codex", model: "opus", dailyBudgetUsd: 25 });
     expect(await t.screen()).toContain("codex · opus");
+  });
+
+  it("picks a thinking level from the levels the backend offers for its model", async () => {
+    const { t, c, seen } = await open();
+    t.press(KEY.ctrlP);
+    await seen("RUNS ON");
+    for (let i = 0; i < 10 && !(await t.screen()).includes("› Thinking"); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    expect(await t.screen()).toMatch(/Thinking\s+default\s+the backend's own level/);
+    t.press(KEY.enter);
+    await seen("How hard repo-keeper thinks");
+    await seen("High");
+    expect(c.calls.find((x) => x.method === "thinkingLevels")?.params).toEqual({ backend: "claude", model: null });
+    // Default, Low, Medium, High: the last.
+    for (let i = 0; i < 3; i++) t.press(KEY.down);
+    t.press(KEY.enter);
+    await seen("repo-keeper will think at high from its next turn");
+    expect(c.calls.find((x) => x.method === "set")?.params).toEqual({ name: "repo-keeper", thinking: "high" });
+    await seen("how hard it thinks");
+    expect(await t.screen()).toMatch(/Thinking\s+high/);
+  });
+
+  it("says plainly when a backend has no thinking setting for the model", async () => {
+    const c = new FakeClient();
+    c.data.thinkingLevels = [];
+    const { t, seen } = await open(120, 36, c);
+    t.press(KEY.ctrlP);
+    await seen("RUNS ON");
+    for (let i = 0; i < 10 && !(await t.screen()).includes("› Thinking"); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    t.press(KEY.enter);
+    await seen("claude has no thinking level setting, so it uses its own.");
   });
 
   it("takes a model typed by its id, one the backend's list doesn't show", async () => {

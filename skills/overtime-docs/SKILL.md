@@ -39,6 +39,7 @@ Global, in `~/overtime/settings.json`:
 |---|---|---|
 | `backend` | `"claude"` | backend new agents use |
 | `model` | `null` | model id, or null for the backend's own default |
+| `thinking` | unset | per agent only: thinking (reasoning effort) level, one the backend offers for its model; unset = the backend's default |
 | `dailyBudgetUsd` | `100` | daily spend cap per agent, from the cost the backend reports |
 | `dailyTokenBudget` | `100000000` | daily token cap per agent, alongside the dollar cap (`null` = off) |
 | `turnTimeoutMinutes` | `180` | longest a single work session may run |
@@ -49,7 +50,7 @@ Global, in `~/overtime/settings.json`:
 
 Per agent (only keys that differ from the global ones), shown for reference in the block at the top
 of its `AGENT.md`; the copy that counts is in its `.overtime/settings.json`:
-`backend`, `model`, `dailyBudgetUsd`, `dailyTokenBudget`, `workspace` (where its work lives; default
+`backend`, `model`, `thinking`, `dailyBudgetUsd`, `dailyTokenBudget`, `workspace` (where its work lives; default
 its own folder), `mcpServers` (extra servers), `disableMcp` (names of shared servers to leave out),
 `protect` (extra protected paths), `visibility` (`public`, the default, or `private`: no `message` tool,
 not listed or messageable, and on macOS its folder is unreadable to other agents).
@@ -57,12 +58,12 @@ not listed or messageable, and on macOS its folder is unreadable to other agents
 The person changes an agent's settings in the app (select the agent, press →) or with:
 
 ```
-overtime set <name> backend=codex model=<id> budget=20 tokens=500k workspace=~/code/app protect=~/Documents,~/.ssh visibility=private
+overtime set <name> backend=codex model=<id> thinking=high budget=20 tokens=500k workspace=~/code/app protect=~/Documents,~/.ssh visibility=private
 overtime settings <name>      # show them
-overtime models [backend]     # the models a backend offers
+overtime models [backend]     # the models (and thinking levels) a backend offers
 ```
 
-`overtime set` accepts exactly these keys: `backend`, `model`, `budget`, `tokens`, `workspace`, `protect`, `visibility`.
+`overtime set` accepts exactly these keys: `backend`, `model`, `thinking`, `budget`, `tokens`, `workspace`, `protect`, `visibility`.
 `overtime new <name> key=value…` takes the same keys to choose them up front; in the app, + New agent shows them after the name, before anything is made (Enter twice keeps the defaults).
 Global defaults are edited in `~/overtime/settings.json`; an agent's MCP servers are switched on and off,
 or removed, in the app, and the person adds one for a single agent in its `.overtime/settings.json` (see

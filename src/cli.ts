@@ -56,7 +56,7 @@ function HELP(): string {
         ["overtime answer <name> [<question>] <n>[,<n>…] [note]", "answer its open question with option n (or several: 1,3); with several open, say which (its number or id)"],
         ["overtime stop|start|wake <name>", "stop it, start it again, or wake it now"],
         ["overtime settings <name>", "show its backend, model, budgets and workspace"],
-        ["overtime set <name> key=value…", "backend=  model=  budget=  tokens=  workspace=  protect=~/a,~/b"],
+        ["overtime set <name> key=value…", "backend=  model=  thinking=  budget=  tokens=  workspace=  protect=~/a,~/b"],
         ["overtime models [backend]", "the models a backend offers"],
         ["overtime set autoUpdate=on|off", "whether Overtime updates itself to new versions (on by default)"],
         ["overtime archive <name>", "stop an agent for good and move its folder away"],
@@ -217,6 +217,8 @@ function attachmentLine(a: NonNullable<Message["attachments"]>[number]): string 
 const SETTINGS: Record<string, (v: string) => [string, unknown]> = {
   backend: (v) => ["backend", v],
   model: (v) => ["model", v === "" || v === "default" ? null : v],
+  // How hard it thinks (the backend's reasoning effort): one of its levels, or default for the backend's own.
+  thinking: (v) => ["thinking", v === "" || v === "default" ? null : v],
   budget: (v) => {
     const n = Number(v.replace(/^\$/, ""));
     if (!Number.isFinite(n) || n < 0) fail(`"${v}" isn't a budget.`, "Give dollars per day, e.g. budget=20");
@@ -499,6 +501,7 @@ async function main() {
         print(bold(name));
         row("backend", s.backend);
         row("model", s.model ?? "default", s.model ? "" : "the backend's own choice");
+        row("thinking", s.thinking ?? "default", s.thinking ? "how hard it thinks" : "the backend's own level");
         row("budget", `$${s.dailyBudgetUsd} a day`, s.costReported ? `$${s.spentUsd.toFixed(2)} spent today` : "");
         row("tokens", s.dailyTokenBudget ? `${s.dailyTokenBudget.toLocaleString()} a day` : "no limit", s.tokensReported === false ? "usage unavailable today" : `${s.tokensToday.toLocaleString()} used today`);
         row("workspace", s.workspace, s.workspaceIsDefault ? "its own folder" : "");
@@ -528,10 +531,14 @@ async function main() {
         }
         const name = need(rest[0], "overtime set <name> [backend=…] [model=…] [budget=…]");
         const changes = parseSettings(rest.slice(1));
+        // A thinking level belongs to a backend and model: a move may take it back to the default.
+        const movesRunsOn = ("backend" in changes || "model" in changes) && !("thinking" in changes);
+        const thinkingBefore = movesRunsOn ? (await call<AgentSettingsView>("settings", { name }).catch(() => null))?.thinking : null;
         await call("set", { name, ...changes }, 120_000); // checking a model name may start the backend
         const label: Record<string, string> = { dailyBudgetUsd: "budget", dailyTokenBudget: "tokens", reflect: "dreams", reflectModel: "dreamModel" };
         const said = Object.entries(changes).map(([k, v]) => `${label[k] ?? k} ${bold(v === null ? (k === "dailyTokenBudget" ? "no limit" : "default") : k === "dailyBudgetUsd" ? `$${v}/day` : k === "dailyTokenBudget" ? `${Number(v).toLocaleString()} a day` : k === "reflect" ? (v ? "on" : "off") : Array.isArray(v) ? v.join(", ") : String(v))}`);
         ok(`${bold(name)}: ${said.join(", ")}. ${gray("Applies from its next session.")}`);
+        if (thinkingBefore && !(await call<AgentSettingsView>("settings", { name }).catch(() => null))?.thinking) print(gray(`  Its thinking level "${thinkingBefore}" isn't offered there, so it's back to the backend's default.`));
         break;
       }
       case "models": {
@@ -550,9 +557,15 @@ async function main() {
           // Ids are typed back in `overtime set`, so never cut one short: the column fits the longest.
           const w = Math.max(26, ...(models ?? []).map((m) => m.id.length + 2));
           for (const m of models ?? []) print(`  ${m.id.padEnd(w)}${m.name && m.name !== m.id ? gray(m.name) : ""}`);
+          // Thinking levels, for its default model (another model may offer others: \`overtime set\` checks).
+          let levels: { id: string; name: string }[] = [];
+          try {
+            levels = await call("thinkingLevels", { backend: b }, 90_000);
+          } catch {}
+          print(levels.length ? `  ${gray("thinking:")} ${levels.map((l) => l.id).join(", ")}` : gray("  no thinking level setting"));
           print();
         }
-        print(gray("Choose one with: overtime set <name> backend=<backend> model=<id>"));
+        print(gray("Choose with: overtime set <name> backend=<backend> model=<id> thinking=<level>"));
         break;
       }
       case "archive": {

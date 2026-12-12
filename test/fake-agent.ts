@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import * as acp from "@agentclientprotocol/sdk";
 import { Readable, Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
-import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync, appendFileSync } from "node:fs";
 import { homedir, getPriority } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -328,6 +328,12 @@ async function turn(sessionId: string, text: string, cx: any): Promise<acp.Promp
   return { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } as any };
 }
 
+/** Its thinking levels, as Claude offers them (ACP's thought_level option); none with \`no-thinking\` in the home. */
+function thinkingConfig(current: string): any[] {
+  if (process.env.OVERTIME_HOME && existsSync(join(process.env.OVERTIME_HOME, "no-thinking"))) return [];
+  return [{ id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: current, options: ["low", "medium", "high"].map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) }];
+}
+
 /** A session's model, kept by the run of this backend that set it (each turn runs a new one). */
 function savedModel(sessionId: string): string {
   const f = process.env.OVERTIME_HOME ? join(process.env.OVERTIME_HOME, `.fake-model-${sessionId}`) : "";
@@ -354,7 +360,7 @@ acp
     try {
       writeFileSync(join(ctx.params.cwd, ".mcp-seen"), (ctx.params.mcpServers ?? []).map((m: any) => m.name).join(",") + "\n");
     } catch {}
-    return { sessionId: id, modes: { availableModes: [{ id: "default", name: "Default" }, { id: "bypassPermissions", name: "Bypass" }], currentModeId: "default" } } as any;
+    return { sessionId: id, modes: { availableModes: [{ id: "default", name: "Default" }, { id: "bypassPermissions", name: "Bypass" }], currentModeId: "default" }, configOptions: thinkingConfig("medium") } as any;
   })
   .onRequest("session/load", (ctx: any) => {
     // A continued session gets the current MCP servers too: record them, as for a new one.
@@ -364,7 +370,13 @@ acp
     const http = toolsServer(ctx.params.mcpServers);
     const prev = sessions.get(ctx.params.sessionId);
     sessions.set(ctx.params.sessionId, { cwd: ctx.params.cwd, tools: http, cost: prev?.cost ?? 0.05, model: prev?.model ?? savedModel(ctx.params.sessionId) });
-    return {} as any;
+    // A continued session comes back at the default thinking level, as a new run of a backend may.
+    return { configOptions: thinkingConfig("medium") } as any;
+  })
+  .onRequest("session/set_config_option" as any, (p: any) => p, (ctx: any) => {
+    // The thinking level: every change is recorded (one line each), so tests see what was set and how often.
+    if (ctx.params.configId === "effort" && process.env.OVERTIME_HOME) appendFileSync(join(process.env.OVERTIME_HOME, `.fake-thinking-${ctx.params.sessionId}`), ctx.params.value + "\n");
+    return { configOptions: thinkingConfig(String(ctx.params.value)) } as any;
   })
   .onRequest("session/set_mode", () => ({}) as any)
   .onRequest("session/set_model" as any, (p: any) => p, (ctx: any) => {

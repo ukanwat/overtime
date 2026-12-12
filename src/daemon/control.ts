@@ -67,7 +67,7 @@ type Handler = (params: any, sock: Socket) => Promise<unknown>;
  * look. Everything else (sending, answering, changing or stopping agents) is the person's, and a
  * message sent from an agent's shell would otherwise land as if the person wrote it.
  */
-const AGENT_CALLS = new Set(["ping", "agents", "agent", "messages", "settings", "skills", "mcpList", "limits", "live", "backends", "backendStatus", "models", "subscribe", "globalSettings"]);
+const AGENT_CALLS = new Set(["ping", "agents", "agent", "messages", "settings", "skills", "mcpList", "limits", "live", "backends", "backendStatus", "models", "thinkingLevels", "subscribe", "globalSettings"]);
 
 /** Requests that put words in an agent's conversation: what an agent does for that is message it, or the person. */
 const MESSAGING = new Set(["send", "answer"]);
@@ -244,6 +244,7 @@ export class ControlServer {
       return {
         backend: eff.backend,
         model: eff.model,
+        thinking: eff.thinking,
         dailyBudgetUsd: eff.dailyBudgetUsd,
         dailyTokenBudget: eff.dailyTokenBudget,
         workspace: eff.workspace,
@@ -301,6 +302,7 @@ export class ControlServer {
       return Promise.all((await this.rt.backends()).map(async (name) => ({ name, missing: await backendMissing(name) })));
     },
     models: async ({ backend }) => this.rt.models(String(backend)),
+    thinkingLevels: async ({ backend, model }) => this.rt.thinkingLevels(String(backend), model ? String(model) : null),
     set: async ({ name, ...settings }) => {
       await this.rt.setAgentSettings(name, settingsPatch(settings));
       return { ok: true };
@@ -435,10 +437,11 @@ export class ControlServer {
 }
 
 /** Settings as sent by the app or the CLI (for `set`, and `new` with settings chosen up front). */
-function settingsPatch({ backend, model, dailyBudgetUsd, dailyTokenBudget, workspace, protect, visibility, dream, dreamModel, reflect = dream, reflectModel = dreamModel }: Record<string, any>): SettingsPatch {
+function settingsPatch({ backend, model, thinking, dailyBudgetUsd, dailyTokenBudget, workspace, protect, visibility, dream, dreamModel, reflect = dream, reflectModel = dreamModel }: Record<string, any>): SettingsPatch {
   return {
     backend: backend || undefined,
     model,
+    thinking,
     dailyBudgetUsd: dailyBudgetUsd === undefined ? undefined : Number(dailyBudgetUsd),
     dailyTokenBudget: dailyTokenBudget === undefined ? undefined : dailyTokenBudget === null ? null : Number(dailyTokenBudget),
     workspace,

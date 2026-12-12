@@ -49,6 +49,8 @@ export interface Message {
 export interface AgentSettingsView {
   backend: string;
   model: string | null;
+  /** Its thinking level, or null for the backend's default. */
+  thinking?: string | null;
   dailyBudgetUsd: number;
   dailyTokenBudget: number | null;
   workspace: string;

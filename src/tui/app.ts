@@ -140,7 +140,7 @@ type McpStatus = Record<string, { ok: boolean; tools: string[]; error?: string; 
  */
 type NewAgentDraft = {
   name: string;
-  patch: { backend?: string; model?: string | null; dailyBudgetUsd?: number; dailyTokenBudget?: number | null; workspace?: string | null; visibility?: "public" | "private" };
+  patch: { backend?: string; model?: string | null; thinking?: string | null; dailyBudgetUsd?: number; dailyTokenBudget?: number | null; workspace?: string | null; visibility?: "public" | "private" };
   defaults?: { backend: string; model: string | null; dailyBudgetUsd: number; dailyTokenBudget: number | null };
   status?: { name: string; missing: string | null }[];
   ready?: Promise<void>;
@@ -1741,6 +1741,13 @@ export class App implements Component {
       { label: "Runs on", heading: true },
       { label: "Backend", field: "backend", value: d?.backend ?? a.backend },
       { label: "Model", field: "model", value: (d ? d.model : a.model) ?? "default", note: (d ? d.model : a.model) ? "" : "the backend's choice" },
+      {
+        label: "Thinking",
+        key: "thinking",
+        value: d?.thinking ?? "default",
+        note: d?.thinking ? "how hard it thinks" : "the backend's own level",
+        run: () => this.showThinkingPicker({ name: a.name, backend: d?.backend ?? a.backend, model: d ? d.model : a.model, thinking: d?.thinking ?? null }),
+      },
       { label: "Budget", heading: true },
       { label: "Daily budget", field: "budget", value: `$${fmtMoney(d?.dailyBudgetUsd ?? a.budgetUsd)} a day`, note: cost ? `$${(d?.spentUsd ?? a.spentUsd).toFixed(2)} spent today` : "this backend doesn't report cost" },
       { label: "Token budget", field: "tokens", value: d?.dailyTokenBudget ? `${fmtTokens(d.dailyTokenBudget)} a day` : "none", note: d?.tokensReported === false ? "token usage unavailable today" : `${fmtTokens(d?.tokensToday ?? a.tokensToday)} used today`.replace(" tokens", "") },
@@ -1837,6 +1844,13 @@ export class App implements Component {
       { label: "Runs on", heading: true },
       { label: "Backend", field: "backend", value: run.backend || "default", note: missing ? "not installed" : p.backend ? "" : "the default" },
       { label: "Model", field: "model", value: run.model ?? "default", note: run.model ? "" : "the backend's choice" },
+      {
+        label: "Thinking",
+        key: "thinking",
+        value: p.thinking ?? "default",
+        note: p.thinking ? "how hard it thinks" : "the backend's own level",
+        run: () => this.showThinkingPicker({ name: run.name || "the new agent", backend: run.backend, model: run.model, thinking: p.thinking ?? null }, o),
+      },
       { label: "Budget", heading: true },
       { label: "Daily budget", field: "budget", value: budget === undefined ? "default" : `$${fmtMoney(budget)} a day`, note: p.dailyBudgetUsd === undefined ? "the default" : "" },
       { label: "Token budget", field: "tokens", value: tokens === undefined ? "default" : tokens === null ? "none" : `${fmtTokens(tokens)} a day`, note: p.dailyTokenBudget === undefined ? "the default" : "" },
@@ -2015,12 +2029,17 @@ export class App implements Component {
     const same = backend === a.backend;
     const apply = (model: string | null) => async () => {
       if (draft) {
-        Object.assign(draft.draft!.patch, { backend, model });
+        // A thinking level belongs to a backend: a new backend starts at its own default.
+        Object.assign(draft.draft!.patch, { backend, model }, backend !== a.backend ? { thinking: null } : {});
         draft.error = undefined;
         return this.show(draft);
       }
+      const before = (await this.c.call("settings", { name: a.name }).catch(() => null)) as AgentSettingsView | null;
       await this.c.call("set", { name: a.name, backend, model }, 120_000);
-      this.say(`${a.name} will use ${backend} · ${model ?? "its default model"} from its next session.`, "ok");
+      const after = (await this.c.call("settings", { name: a.name }).catch(() => null)) as AgentSettingsView | null;
+      // A thinking level belongs to a backend and model: say so when the move took it back to the default.
+      const dropped = before?.thinking && after && !after.thinking ? ` Its thinking level "${before.thinking}" isn't offered there, so it's back to the default.` : "";
+      this.say(`${a.name} will use ${backend} · ${model ?? "its default model"} from its next session.${dropped}`, "ok");
       await this.refresh();
       if (fromSettings) await this.showSettings();
     };
@@ -2037,6 +2056,50 @@ export class App implements Component {
     const listed = !a.model || a.model === "default" || models.some((m) => m.id === a.model);
     setText(this.fieldInput, same && !listed ? a.model! : "");
     items.push({ label: "Other model", note: "type its id, like openrouter/qwen/qwen3-coder", current: same && !listed, typed: (id) => apply(id)() });
+    const cur = items.findIndex((i) => i.current);
+    this.overlay = { kind: "pick", title, items, idx: cur >= 0 ? cur : 0, back };
+    this.tui.requestRender();
+  }
+
+  /**
+   * The thinking levels the backend offers for the model it runs on, asked of the backend itself, so only
+   * levels that really apply are offered.
+   */
+  private async showThinkingPicker(a: { name: string; backend: string; model: string | null; thinking: string | null }, draft?: SettingsOverlay): Promise<void> {
+    const title = `How hard ${a.name} thinks`;
+    const back = draft ?? true;
+    this.show({ kind: "pick", title, items: [], idx: 0, loading: `Asking ${a.backend} which thinking levels it offers…`, back });
+    let levels: { id: string; name: string }[] = [];
+    let failed = false;
+    try {
+      levels = cleanDeep(await this.c.call("thinkingLevels", { backend: a.backend, model: a.model }, 90_000)) ?? [];
+    } catch (e) {
+      failed = true;
+      if (this.overlay?.kind === "pick" && this.overlay.title === title) this.say(`Couldn't get ${a.backend}'s thinking levels: ${friendly(e)}`, "err");
+    }
+    if (this.overlay?.kind !== "pick" || this.overlay.title !== title) return; // closed meanwhile
+    const apply = (thinking: string | null) => async () => {
+      if (draft) {
+        draft.draft!.patch.thinking = thinking;
+        draft.error = undefined;
+        return this.show(draft);
+      }
+      try {
+        await this.c.call("set", { name: a.name, thinking: thinking ?? "default" }, 120_000);
+        this.say(`${a.name} will think at ${thinking ?? `${a.backend}'s default level`} from its next turn.`, "ok");
+      } catch (e) {
+        this.say(friendly(e), "err");
+      }
+      await this.refresh();
+      await this.showSettings();
+    };
+    const items: PickItem[] = [{ label: "Default", note: !a.thinking ? "current" : `whatever ${a.backend} uses`, current: !a.thinking, run: apply(null) }];
+    for (const l of levels) {
+      if (l.id === "default") continue;
+      const cur = a.thinking === l.id;
+      items.push({ label: l.name || l.id, note: cur ? "current" : l.name && l.name.toLowerCase() !== l.id.toLowerCase() ? l.id : undefined, current: cur, run: apply(l.id) });
+    }
+    if (!levels.length && !failed) items.push({ label: `${a.backend} has no thinking level setting${a.model ? ` for ${a.model}` : ""}, so it uses its own.`, info: true });
     const cur = items.findIndex((i) => i.current);
     this.overlay = { kind: "pick", title, items, idx: cur >= 0 ? cur : 0, back };
     this.tui.requestRender();

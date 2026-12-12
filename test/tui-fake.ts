@@ -104,7 +104,7 @@ export function fakeData() {
     { name: "github", source: "shared", enabled: true, describe: "npx -y @modelcontextprotocol/server-github (GITHUB_TOKEN set)" },
     { name: "broken", source: "agent", enabled: true, describe: "uvx mcp-server-broken" },
   ];
-  return { agents, messages, settings, mcp, autoUpdate: true as boolean, notice: null as { text: string; tone: string } | null };
+  return { agents, messages, settings, mcp, autoUpdate: true as boolean, notice: null as { text: string; tone: string } | null, thinkingLevels: undefined as { id: string; name: string }[] | undefined };
 }
 
 export class FakeClient {
@@ -152,6 +152,8 @@ export class FakeClient {
           { id: "opus", name: "Opus" },
           { id: "haiku", name: "Haiku" },
         ];
+      case "thinkingLevels":
+        return d.thinkingLevels ?? [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }];
       case "live":
         return [];
       case "send": {

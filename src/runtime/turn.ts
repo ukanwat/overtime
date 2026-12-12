@@ -78,6 +78,8 @@ export interface TurnResult {
   context: { used: number; size: number } | null;
   /** Set when the backend wouldn't switch to the chosen model; the turn ran on its default. */
   modelIssue?: string;
+  /** The chosen thinking level couldn't be applied: why, in words for the person. */
+  thinkingIssue?: string;
   /** The backend compacted the session's context during this turn (reported structurally, by Claude). */
   compacted?: boolean;
 }
@@ -161,6 +163,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   let piDir: string | null = null;
   let recorded = false;
   let modelIssue: string | undefined;
+  let thinkingIssue: string | undefined;
   let compacted = false;
 
   // One deadline and one cancel path for the whole turn, including starting the backend.
@@ -256,6 +259,22 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
         void record("model", { wanted: eff.model, ok: false, offered });
       }
     }
+    // The thinking level on every session, new or continued: a continued one may have come back at the
+    // backend's default, and the level depends on the model just chosen. Checked, never assumed.
+    if (eff.thinking) {
+      const got = await session.setThinking(eff.thinking);
+      if (got !== "ok") {
+        const levels = session.thinkingLevels().map((l) => l.id);
+        thinkingIssue =
+          got === "none"
+            ? `${eff.backend} has no thinking level setting${eff.model ? ` for the model "${eff.model}"` : ""}, so "${eff.thinking}" wasn't applied and this ran at its default.`
+            : got === "unknown"
+              ? `${eff.backend} doesn't offer the thinking level "${eff.thinking}"${eff.model ? ` for the model "${eff.model}"` : ""}, so this ran at its default.${levels.length ? ` It offers: ${levels.join(", ")}.` : ""}`
+              : `${eff.backend} wouldn't switch to the thinking level "${eff.thinking}", so this ran at its default.`;
+        o.log?.(`[${agent.name}/${o.kind}] ${thinkingIssue}`);
+      }
+      void record("thinking", { wanted: eff.thinking, ok: got === "ok", result: got, offered: session.thinkingLevels().map((l) => l.id) });
+    }
     if (stopped) throw new TurnIncompleteError(stopped);
     o.onSession?.(session.sessionId, fresh);
     const now = new Date();
@@ -339,7 +358,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     await clearLimit(eff.backend, eff.model);
     if (o.kind === "main") await updateState(agent.name, { mainSessionId: session.sessionId, mainSessionBackend: eff.backend, mainSessionModel: eff.model ?? null, lastRunAt: new Date().toISOString() });
     if (stopped || res.stopReason === "cancelled") throw new TurnIncompleteError(stopped ?? "the backend cancelled the turn", true);
-    return { runId, sessionId: session.sessionId, fresh, reply: reply.trim(), stopReason: res.stopReason, usage: res.usage ?? null, backend: eff.backend, usage2, context, modelIssue, compacted };
+    return { runId, sessionId: session.sessionId, fresh, reply: reply.trim(), stopReason: res.stopReason, usage: res.usage ?? null, backend: eff.backend, usage2, context, modelIssue, thinkingIssue, compacted };
   } catch (e: any) {
     await record("error", { message: String(e?.message ?? e) });
     // Whatever went wrong, the caller learns whether the agent was handed this turn's prompt.

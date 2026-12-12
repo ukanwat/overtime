@@ -376,13 +376,52 @@ export class AcpSession {
     const opt = this.newSessionInfo?.configOptions?.find((o: any) => o.category === "model");
     try {
       if (opt) {
-        await this.conn.agent.request(acp.methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: (opt as any).id, value: model } as any);
+        const res: any = await this.conn.agent.request(acp.methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: (opt as any).id, value: model } as any);
+        this.keepConfigOptions(res);
       } else {
         await this.conn.agent.request("session/set_model", { sessionId: this.sessionId, modelId: model });
       }
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** A config change answers with the options as they are now (a model has its own thinking levels, say). */
+  private keepConfigOptions(res: any): void {
+    if (Array.isArray(res?.configOptions) && this.newSessionInfo) this.newSessionInfo = { ...this.newSessionInfo, configOptions: res.configOptions } as any;
+  }
+
+  /** The backend's thinking (reasoning effort) setting: ACP's "thought_level" config option, if it has one. */
+  private thinkingOption(): any {
+    return this.newSessionInfo?.configOptions?.find((o: any) => o?.category === "thought_level" && Array.isArray(o.options));
+  }
+
+  /** Thinking levels the backend offers (for the current model), for the picker; empty if it has no such setting. */
+  thinkingLevels(): { id: string; name: string }[] {
+    const opt = this.thinkingOption();
+    return opt ? opt.options.map((o: any) => ({ id: String(o.value ?? o.id), name: String(o.name ?? o.value ?? o.id) })) : [];
+  }
+
+  /**
+   * Set the thinking level. "none": the backend has no thinking setting; "unknown": it doesn't offer this
+   * level (for the current model); "failed": it refused the change.
+   */
+  async setThinking(level: string): Promise<"ok" | "none" | "unknown" | "failed"> {
+    const opt = this.thinkingOption();
+    if (!opt) return "none";
+    const want = level.trim().toLowerCase();
+    const hit = this.thinkingLevels().find((l) => l.id.toLowerCase() === want || l.name.toLowerCase() === want);
+    if (!hit) return "unknown";
+    if (opt.currentValue === hit.id) return "ok";
+    try {
+      const res: any = await this.conn.agent.request(acp.methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: opt.id, value: hit.id } as any);
+      this.keepConfigOptions(res);
+      const now = this.thinkingOption();
+      // Some backends answer without the options; trust the call then.
+      return !now || now.currentValue === undefined || now.currentValue === hit.id ? "ok" : "failed";
+    } catch {
+      return "failed";
     }
   }
 

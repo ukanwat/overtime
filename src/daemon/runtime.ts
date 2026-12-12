@@ -176,7 +176,7 @@ const COPY_MAX_BYTES = 200 * 1024 * 1024;
 export type ChangeEvent = { agent: string; what: "messages" | "state" | "schedule" | "monitors" | "helpers" | "agents" };
 
 /** A change to an agent's settings, as the person makes it from the app or the CLI. */
-export type SettingsPatch = { backend?: string; model?: string | null; dailyBudgetUsd?: number; dailyTokenBudget?: number | null; workspace?: string | null; protect?: string[] | null; visibility?: string; reflect?: boolean | null; reflectModel?: string | null };
+export type SettingsPatch = { backend?: string; model?: string | null; thinking?: string | null; dailyBudgetUsd?: number; dailyTokenBudget?: number | null; workspace?: string | null; protect?: string[] | null; visibility?: string; reflect?: boolean | null; reflectModel?: string | null };
 
 /** Why an agent can't spend right now (usage limit or daily budget), or null if it can. */
 type Blocked = { kind: "limit"; until: Date; resetsAt: Date | null; backend: string } | { kind: "budget"; until: Date; text: string };
@@ -796,6 +796,7 @@ export class Runtime extends EventEmitter implements ToolHost {
       }
       agent = await loadAgent(agentName);
       if (result.modelIssue) await this.modelIssue(agentName, result.modelIssue);
+      if (result.thinkingIssue) await this.thinkingIssue(agentName, result.thinkingIssue);
       if (result.usage2 && result.usage2.turnCostUsd == null) await this.noCostNotice(agentName, result.backend);
       this.gotThrough.set(result.backend, Date.now());
       const patch: Partial<AgentState> = { status: hasIdentity(agent) ? "asleep" : "new", failures: 0, transientFailures: 0, troubleSince: null, lastError: null, signedOut: null, limitHits: [], mainSessionFiles: fileHashes(agent), mainSessionPrompt: promptVersion("main"), turnsSinceReflect: (agent.state.turnsSinceReflect ?? 0) + 1, activity: hasIdentity(agent) ? "resting" : "waiting for its job", ...(result.compacted ? { compactedSinceReflect: true } : {}) };
@@ -1096,6 +1097,16 @@ export class Runtime extends EventEmitter implements ToolHost {
     if (a.state.modelIssueFor === key) return;
     await updateState(agentName, { modelIssueFor: key });
     await this.store(agentName).addMessage({ from: "overtime", kind: "alert", title: "The chosen model isn't available", text: `${text}\n\nChange the model for ${agentName} in its settings in the app, or with \`overtime set ${agentName} model=…\`.`, baseDir: a.dir });
+    this.changed(agentName, "messages");
+  }
+
+  /** The backend wouldn't take the chosen thinking level. Say so once per backend, model and level. */
+  private async thinkingIssue(agentName: string, text: string): Promise<void> {
+    const a = await loadAgent(agentName);
+    const key = `${a.settings.backend ?? ""}/${a.settings.model ?? ""}/${a.settings.thinking ?? ""}`;
+    if (a.state.thinkingIssueFor === key) return;
+    await updateState(agentName, { thinkingIssueFor: key });
+    await this.store(agentName).addMessage({ from: "overtime", kind: "alert", title: "The chosen thinking level wasn't applied", text: `${text}\n\nChange it for ${agentName} in its settings in the app, or with \`overtime set ${agentName} thinking=…\` (thinking=default for the backend's own).`, baseDir: a.dir });
     this.changed(agentName, "messages");
   }
 
@@ -2069,6 +2080,33 @@ export class Runtime extends EventEmitter implements ToolHost {
   private modelCache = new Map<string, { at: number; models: { id: string; name: string }[] }>();
 
   /** The models a backend offers, as it reports them over ACP. Starts the backend briefly; nothing is spent. */
+  private levelCache = new Map<string, { at: number; levels: { id: string; name: string }[] }>();
+
+  /**
+   * The thinking levels a backend offers for a model (its default model if none), asked of the backend
+   * itself, so the picker and \`overtime set\` only ever offer what will really apply. Empty: no such setting.
+   */
+  async thinkingLevels(backend: string, model: string | null = null): Promise<{ id: string; name: string }[]> {
+    const key = `${backend}/${model ?? ""}`;
+    const hit = this.levelCache.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.levels;
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const cwd = await mkdtemp(join(tmpdir(), "overtime-levels-"));
+    let session: AcpSession | null = null;
+    try {
+      session = await AcpSession.open({ backend, cwd, mcpServers: [], onUpdate: () => {}, onPermission: () => ({ outcome: { outcome: "cancelled" } }) as any, onStderr: () => {} });
+      await session.newSession();
+      if (model) await session.setModel(model);
+      const levels = session.thinkingLevels();
+      this.levelCache.set(key, { at: Date.now(), levels });
+      return levels;
+    } finally {
+      await session?.close();
+      await rm(cwd, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   async models(backend: string): Promise<{ id: string; name: string }[]> {
     const hit = this.modelCache.get(backend);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.models;
@@ -2099,7 +2137,7 @@ export class Runtime extends EventEmitter implements ToolHost {
     if (bad) throw new Error(bad);
     if (existsSync(paths.agent(name))) throw new Error(`An agent called "${name}" already exists.`);
     const backend = patch.backend || (await loadSettings()).backend;
-    await this.checkSettings(patch, async () => backend);
+    await this.checkSettings(patch, async () => backend, async () => (patch.model && patch.model !== "default" ? patch.model : null));
     // The default backend too: an agent that can't start is no use to the person who made it.
     if (!patch.backend) {
       const { backendMissing } = await import("../acp/backends.js");
@@ -2115,7 +2153,20 @@ export class Runtime extends EventEmitter implements ToolHost {
   /** The person changed an agent's settings. Takes effect from its next turn. */
   async setAgentSettings(name: string, patch: SettingsPatch): Promise<void> {
     const before = await effectiveSettings(await loadAgent(name));
-    await this.checkSettings(patch, async () => patch.backend ?? before.backend);
+    // The model it will run on: the new one, none (the default) on a new backend, else its current one.
+    const modelAfter = async () => (patch.model !== undefined ? (patch.model === "default" ? null : patch.model) : patch.backend ? null : before.model);
+    await this.checkSettings(patch, async () => patch.backend ?? before.backend, modelAfter);
+    // Its thinking level belongs to a backend and model: on a move to another, keep it only if that offers it too.
+    let thinking: string | null | undefined = patch.thinking === undefined ? undefined : patch.thinking === "default" || patch.thinking === "" ? null : patch.thinking;
+    if (thinking === undefined && before.thinking && (patch.backend !== undefined || patch.model !== undefined)) {
+      try {
+        const levels = await this.thinkingLevels(patch.backend ?? before.backend, await modelAfter());
+        if (!levels.some((l) => l.id === before.thinking)) {
+          thinking = null;
+          this.log(`[${name}] thinking level "${before.thinking}" isn't offered after the change, so it's back to the backend's default`);
+        }
+      } catch {} // can't ask now: keep it, and the next turn reports it if it doesn't apply
+    }
     const { setSettings } = await import("../agent/agent.js");
     // A new backend means the old model name may not exist there: clear it unless one was given.
     // Public is the default, so only private is written down.
@@ -2134,6 +2185,7 @@ export class Runtime extends EventEmitter implements ToolHost {
       ...(dream !== undefined ? { reflect: null } : {}),
       ...(dreamModel !== undefined ? { reflectModel: null } : {}),
       model: patch.backend && patch.model === undefined ? null : patch.model,
+      thinking,
     });
     this.log(`[${name}] settings changed: ${JSON.stringify(patch)}`);
     const now = await loadAgent(name);
@@ -2172,7 +2224,7 @@ export class Runtime extends EventEmitter implements ToolHost {
   }
 
   /** Checks a settings change and puts it in the form it's stored in (full paths, the model's own id); throws on anything wrong. */
-  private async checkSettings(patch: SettingsPatch, backendFor: () => Promise<string>): Promise<void> {
+  private async checkSettings(patch: SettingsPatch, backendFor: () => Promise<string>, modelFor?: () => Promise<string | null>): Promise<void> {
     if (patch.visibility !== undefined && patch.visibility !== "public" && patch.visibility !== "private") throw new Error('Visibility is "public" or "private".');
     if (patch.dailyTokenBudget !== undefined && patch.dailyTokenBudget !== null && !(Number.isFinite(patch.dailyTokenBudget) && patch.dailyTokenBudget > 0)) throw new Error("The token budget must be a positive number of tokens, or empty for none.");
     if (typeof patch.workspace === "string" && patch.workspace.trim()) {
@@ -2200,6 +2252,20 @@ export class Runtime extends EventEmitter implements ToolHost {
       }
       const hit = offered?.find((m) => m.id.toLowerCase() === want || m.name.toLowerCase() === want);
       if (hit) patch[key] = hit.id;
+    }
+    if (typeof patch.thinking === "string" && patch.thinking.trim() && patch.thinking !== "default") {
+      // Checked against what the backend offers for the model it will run on, so a level can't quietly not apply.
+      const backend = await backendFor();
+      const model = typeof patch.model === "string" && patch.model && patch.model !== "default" ? patch.model : (modelFor ? await modelFor() : null);
+      let levels: { id: string; name: string }[] | null = null;
+      try {
+        levels = await this.thinkingLevels(backend, model);
+      } catch {} // can't ask the backend right now: accept, and the next turn reports a bad level
+      if (levels && !levels.length) throw new Error(`${backend} has no thinking level setting${model ? ` for the model "${model}"` : ""}.`);
+      const want = patch.thinking.trim().toLowerCase();
+      const hit = levels?.find((l) => l.id.toLowerCase() === want || l.name.toLowerCase() === want);
+      if (levels && !hit) throw new Error(`${backend} doesn't offer the thinking level "${patch.thinking}"${model ? ` for the model "${model}"` : ""}. It offers: ${levels.map((l) => l.id).join(", ")}.`);
+      patch.thinking = hit ? hit.id : patch.thinking.trim();
     }
     if (Array.isArray(patch.protect)) {
       // Stored as clean absolute paths, so what you see is exactly what's protected.

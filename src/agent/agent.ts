@@ -15,6 +15,8 @@ export const FORMAT_VERSION = 1;
 export interface AgentSettings {
   backend?: string;
   model?: string | null;
+  /** How hard it thinks: one of the backend's thinking (reasoning effort) levels; unset = the backend's default. */
+  thinking?: string | null;
   dailyBudgetUsd?: number;
   dailyTokenBudget?: number | null;
   /** Where the work lives. Defaults to the agent's own folder. */
@@ -70,6 +72,8 @@ export interface AgentState {
   noCostNoticeFor?: string;
   /** The backend/model a "model isn't available" alert was already raised for. */
   modelIssueFor?: string;
+  /** The backend/model/level a "thinking level wasn't applied" alert was already raised for. */
+  thinkingIssueFor?: string;
   createdAt: string;
   lastRunAt: string | null;
   lastError: string | null;
@@ -131,6 +135,8 @@ export interface Agent {
 export interface EffectiveSettings {
   backend: string;
   model: string | null;
+  /** Its thinking level, or null for the backend's default. */
+  thinking: string | null;
   dailyBudgetUsd: number;
   dailyTokenBudget: number | null;
   workspace: string;
@@ -423,6 +429,7 @@ export async function effectiveSettings(agent: Agent): Promise<EffectiveSettings
   return {
     backend: agent.settings.backend ?? g.backend,
     model: agent.settings.model ?? g.model,
+    thinking: agent.settings.thinking ?? null,
     dailyBudgetUsd: agent.settings.dailyBudgetUsd ?? g.dailyBudgetUsd,
     dailyTokenBudget: agent.settings.dailyTokenBudget !== undefined ? agent.settings.dailyTokenBudget : g.dailyTokenBudget,
     workspace: agent.settings.workspace ? expandHome(agent.settings.workspace) : agent.dir,

@@ -145,7 +145,12 @@ where you pick a backend and then one of its models, or type one by its id under
 `overtime set <name> backend=codex model=…`. The model list
 comes from each backend through ACP, so new models appear without an Overtime update. If a backend
 won't use the model you chose, the agent runs on its default and Overtime tells you; a model name
-the backend doesn't offer is refused when you set it. Built in: `claude` (bundled, uses your Claude
+the backend doesn't offer is refused when you set it. How hard an agent thinks (its reasoning effort) is
+set the same way: the Thinking row in its settings, or `overtime set <name> thinking=high` (`thinking=default`
+for the backend's own). The levels come from the backend for the model it runs on (`overtime models`
+lists them): Claude's effort, Codex's reasoning effort and Antigravity's thinking level. A level the
+backend doesn't offer is refused; it's applied on every session, and if it ever can't be you're told once.
+Moving an agent to a backend or model that doesn't offer its level puts it back to the default. Built in: `claude` (bundled, uses your Claude
 Code login), `codex` (through its ACP adapter, uses your Codex login), `antigravity` (Google's
 Antigravity CLI, `agy acp`, for Gemini models on a Google account), `gemini` (Gemini CLI, which now takes
 only a Gemini API key or a Code Assist Standard/Enterprise licence) and `opencode` (each needs its CLI
@@ -220,7 +225,7 @@ overtime answer <name> [<q>] <n> [note]
                                     answer its open question with option n (several: 1,3); with several
                                     open, <q> says which: its number in `overtime messages`, or its id
 overtime settings <name>            show its backend, model, budgets and workspace
-overtime set <name> key=value…      backend=  model=  budget=  tokens=  workspace=  protect=  visibility=
+overtime set <name> key=value…      backend=  model=  thinking=  budget=  tokens=  workspace=  protect=  visibility=
 overtime models [backend]           the models a backend offers
 overtime stop|start|wake <name>
 overtime archive <name>             stop an agent for good and move its folder away
