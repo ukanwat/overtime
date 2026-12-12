@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -191,9 +191,18 @@ export async function createAgent(name: string, settings: AgentSettings = {}): P
   return loadAgent(name);
 }
 
+function isLink(p: string): boolean {
+  try {
+    return lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export async function loadAgent(name: string): Promise<Agent> {
   const dir = paths.agent(name);
-  if (!existsSync(join(dir, "AGENT.md"))) throw new Error(`No agent called "${name}".`);
+  // A renamed agent's old name is only a link to its new folder: no longer an agent of its own.
+  if (!existsSync(join(dir, "AGENT.md")) || isLink(dir)) throw new Error(`No agent called "${name}".`);
   const { data, body } = parseFrontMatter(await readFile(join(dir, "AGENT.md"), "utf8"));
   const snapshot = await readSettingsSnapshot(name);
   let index = "";

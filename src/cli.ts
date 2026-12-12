@@ -59,6 +59,7 @@ function HELP(): string {
         ["overtime set <name> key=value…", "backend=  model=  thinking=  budget=  tokens=  workspace=  protect=~/a,~/b"],
         ["overtime models [backend]", "the models a backend offers"],
         ["overtime set autoUpdate=on|off", "whether Overtime updates itself to new versions (on by default)"],
+        ["overtime rename <name> <new-name>", "rename an agent (its old folder path keeps working)"],
         ["overtime archive <name>", "stop an agent for good and move its folder away"],
       ],
     ],
@@ -280,7 +281,7 @@ function parseSettings(args: string[]): Record<string, unknown> {
 
 // ---------- commands ----------
 
-const KNOWN = ["show", "new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive"];
+const KNOWN = ["show", "new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive", "rename"];
 
 /** What may be run from inside an agent (its shell carries OVERTIME_AGENT): reading only. */
 const AGENT_OK = ["help", "--help", "-h", "version", "--version", "-v", "ls", "list", "messages", "settings", "models"];
@@ -566,6 +567,13 @@ async function main() {
           print();
         }
         print(gray("Choose with: overtime set <name> backend=<backend> model=<id> thinking=<level>"));
+        break;
+      }
+      case "rename": {
+        const name = need(rest[0], "overtime rename <name> <new-name>");
+        const to = need(rest[1], "overtime rename <name> <new-name>");
+        await call("rename", { name, to }, 60_000);
+        ok(`Renamed ${bold(name)} to ${bold(to)}. ${gray(`Its old folder path still leads to its files; "${name}" is no longer an agent's name.`)}`);
         break;
       }
       case "archive": {

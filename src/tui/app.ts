@@ -113,7 +113,7 @@ interface PickItem {
   typed?: (text: string) => void | Promise<void>;
 }
 
-type Field = "backend" | "model" | "budget" | "tokens" | "workspace" | "protect";
+type Field = "backend" | "model" | "budget" | "tokens" | "workspace" | "protect" | "name";
 
 interface SettingsRow {
   label: string;
@@ -627,7 +627,7 @@ export class SkillCompletion implements AutocompleteProvider {
   }
 }
 
-const FIELD_LABEL: Record<Field, string> = { backend: "Backend", model: "Model", budget: "Daily budget", tokens: "Token budget", workspace: "Workspace", protect: "Protected paths" };
+const FIELD_LABEL: Record<Field, string> = { backend: "Backend", model: "Model", budget: "Daily budget", tokens: "Token budget", workspace: "Workspace", protect: "Protected paths", name: "Name" };
 
 /** The whole screen: agents on the left like DMs, the selected agent's messages on the right, a composer below. */
 export class App implements Component {
@@ -1795,6 +1795,7 @@ export class App implements Component {
       { label: "Control", heading: true },
       { label: "Wake now", stay: true, run: () => this.wake() },
       { label: a.status === "stopped" ? "Start" : "Stop", key: "stop", stay: true, note: a.status === "stopped" ? "it carries on from where it was" : "keeps its folder and messages", run: () => this.toggleStop() },
+      { label: "Rename…", field: "name", note: "its old folder path keeps working" },
       { label: "Archive…", danger: true, run: () => this.confirmArchive() },
       { label: "Files", heading: true },
       { label: "Open its folder", note: tilde(a.dir), stay: true, run: () => this.openLink(a.dir) },
@@ -1924,7 +1925,7 @@ export class App implements Component {
           : p.workspace
             ? tilde(p.workspace)
             : ""
-        : row.field === "protect" ? (d?.protectOwn ?? []).map(tilde).join(", ") : row.field === "budget" ? fmtMoney(d?.dailyBudgetUsd ?? this.agent!.budgetUsd) : row.field === "tokens" ? (d?.dailyTokenBudget ? String(d.dailyTokenBudget) : "") : d && !d.workspaceIsDefault ? tilde(d.workspace) : "";
+        : row.field === "name" ? this.agent!.name : row.field === "protect" ? (d?.protectOwn ?? []).map(tilde).join(", ") : row.field === "budget" ? fmtMoney(d?.dailyBudgetUsd ?? this.agent!.budgetUsd) : row.field === "tokens" ? (d?.dailyTokenBudget ? String(d.dailyTokenBudget) : "") : d && !d.workspaceIsDefault ? tilde(d.workspace) : "";
       setText(this.fieldInput, v);
       this.tui.requestRender();
     }
@@ -1965,6 +1966,29 @@ export class App implements Component {
         if (!existsSync(p) || !statSync(p).isDirectory()) return bad(`There's no folder at ${tilde(p)}.`);
         patch.workspace = p;
       }
+    }
+    if (o.editing === "name") {
+      const a = this.agent!;
+      if (!raw || raw === a.name) {
+        o.editing = undefined;
+        return this.tui.requestRender();
+      }
+      try {
+        await this.c.call("rename", { name: a.name, to: raw }, 60_000);
+      } catch (e) {
+        return bad(friendly(e));
+      }
+      o.editing = undefined;
+      o.error = undefined;
+      // The selection follows the agent to its new name.
+      this.selName = raw;
+      if (this.drafts.has(a.name)) {
+        this.drafts.set(raw, this.drafts.get(a.name)!);
+        this.drafts.delete(a.name);
+      }
+      await this.refresh();
+      this.say(`Renamed ${a.name} to ${raw}. Its old folder path still leads to its files.`, "ok");
+      return this.showSettings();
     }
     if (o.draft) {
       // Nothing is made yet: kept for when Create is chosen.

@@ -152,6 +152,15 @@ export class FakeClient {
           { id: "opus", name: "Opus" },
           { id: "haiku", name: "Haiku" },
         ];
+      case "rename": {
+        const a = d.agents.find((x: any) => x.name === params.name);
+        if (!a) throw new Error(`No agent called "${params.name}".`);
+        if (d.agents.some((x: any) => x.name === params.to)) throw new Error(`An agent called "${params.to}" already exists.`);
+        a.name = params.to;
+        d.settings[params.to] = d.settings[params.name];
+        d.messages[params.to] = d.messages[params.name];
+        return { ok: true };
+      }
       case "thinkingLevels":
         return d.thinkingLevels ?? [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }];
       case "live":

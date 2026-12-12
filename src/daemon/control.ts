@@ -308,6 +308,10 @@ export class ControlServer {
       return { ok: true };
     },
     archive: async ({ name }) => ({ dir: await this.rt.archive(name) }),
+    rename: async ({ name, to }) => {
+      await this.rt.renameAgent(String(name), String(to ?? ""));
+      return { ok: true };
+    },
     subscribe: async (_p, sock) => {
       this.subscribers.add(sock);
       sock.on("close", () => this.subscribers.delete(sock));

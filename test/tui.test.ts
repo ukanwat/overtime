@@ -659,6 +659,27 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("claude has no thinking level setting, so it uses its own.");
   });
 
+  it("renames an agent from its settings and stays on it under the new name", async () => {
+    const { t, c, seen } = await open();
+    t.press(KEY.ctrlP);
+    await seen("RUNS ON");
+    for (let i = 0; i < 40 && !(await t.screen()).includes("› Rename"); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    t.press(KEY.enter);
+    for (let i = 0; i < 20; i++) t.press(KEY.bs);
+    t.type("game-builder");
+    t.press(KEY.enter);
+    await seen("already exists"); // the error shows in place; nothing changed
+    for (let i = 0; i < 20; i++) t.press(KEY.bs);
+    t.type("ci-keeper");
+    t.press(KEY.enter);
+    await seen("Renamed repo-keeper to ci-keeper");
+    expect(c.calls.filter((x) => x.method === "rename").map((x) => x.params.to)).toEqual(["game-builder", "ci-keeper"]);
+    await seen("ci-keeper · settings");
+  });
+
   it("takes a model typed by its id, one the backend's list doesn't show", async () => {
     const { t, c, seen } = await open();
     t.press(KEY.ctrlT);

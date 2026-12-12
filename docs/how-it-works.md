@@ -70,6 +70,13 @@ its output in a log, and wakes the agent on the lines it asked about (`on="progr
 it ends, with its exit code. A backend's own background tasks end with the turn.
 Messages from you, answers and finished helpers always wake it early.
 
+**Renaming.** `overtime rename <name> <new-name>`, or Rename… in its settings, while it isn't
+running anything. Its folder moves to the new name and the old path becomes a link to it, so every
+path written anywhere (its notes, scripts, other agents' memories) still works without being edited.
+Its conversation carries on (backends find their sessions by id). The old name is retired: not listed,
+not messageable, and not given to another agent while its link is there (archiving frees it). An agent
+can take back one of its own old names.
+
 **It never stops to wait for you.** When something is genuinely yours to decide, the agent asks,
 with its recommendation and short options you can answer with one key (or several, unless the
 options exclude each other), and carries on with everything else meanwhile: only the thing it asked
@@ -230,6 +237,7 @@ overtime answer <name> [<q>] <n> [note]
                                     open, <q> says which: its number in `overtime messages`, or its id
 overtime settings <name>            show its backend, model, budgets and workspace
 overtime set <name> key=value…      backend=  model=  thinking=  budget=  tokens=  workspace=  protect=  visibility=
+overtime rename <name> <new-name>   rename it; its old folder path keeps working (a link)
 overtime models [backend]           the models a backend offers
 overtime stop|start|wake <name>
 overtime archive <name>             stop an agent for good and move its folder away

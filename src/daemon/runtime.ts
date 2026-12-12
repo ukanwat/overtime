@@ -229,6 +229,8 @@ export class Runtime extends EventEmitter implements ToolHost {
   private interrupted = new Set<string>();
   /** Each agent's running dream: cancelled when its main session has work to do, and done once its session has stopped. */
   private reflecting = new Map<string, { ctl: AbortController; done: Promise<void> }>();
+  /** Agents being renamed right now, with wake-ups that came meanwhile (passed on to the new name). */
+  private renaming = new Map<string, string[]>();
   /** Cancels a single helper. */
   private helperAborts = new Map<string, AbortController>();
   /** Cancels everything one agent is running (stopping it). */
@@ -434,6 +436,8 @@ export class Runtime extends EventEmitter implements ToolHost {
 
   wakeMain(agent: string, reason: string): void {
     if (this.stopping) return;
+    // Being renamed this moment: the wake goes to its new name once the move is done.
+    if (this.renaming.has(agent)) return void this.renaming.get(agent)!.push(reason);
     // Real work comes first: a dream running now stops, and runs again another time.
     const reflecting = this.reflecting.get(agent);
     reflecting?.ctl.abort();
@@ -2139,7 +2143,16 @@ export class Runtime extends EventEmitter implements ToolHost {
     const { validateName } = await import("../agent/agent.js");
     const bad = validateName(name);
     if (bad) throw new Error(bad);
-    if (existsSync(paths.agent(name))) throw new Error(`An agent called "${name}" already exists.`);
+    const { lstatSync } = await import("node:fs");
+    const there = (() => {
+      try {
+        return lstatSync(paths.agent(name));
+      } catch {
+        return null;
+      }
+    })();
+    if (there?.isSymbolicLink()) throw new Error(`"${name}" was another agent's name before it was renamed (its old folder path still leads there), so it can't be used.`);
+    if (there) throw new Error(`An agent called "${name}" already exists.`);
     const backend = patch.backend || (await loadSettings()).backend;
     await this.checkSettings(patch, async () => backend, async () => (patch.model && patch.model !== "default" ? patch.model : null));
     // The default backend too: an agent that can't start is no use to the person who made it.
@@ -2299,9 +2312,78 @@ export class Runtime extends EventEmitter implements ToolHost {
     const dest = join(paths.archiveDir(), `${name}-${stamp}`);
     await mkdir(paths.archiveDir(), { recursive: true });
     await rename(paths.agent(name), dest);
+    // Its old names' links led to the folder that just moved: they go too, freeing those names.
+    const { readdir: rd, readlink: rl, unlink: ul } = await import("node:fs/promises");
+    for (const d of await rd(paths.agentsDir(), { withFileTypes: true }).catch(() => [])) {
+      if (d.isSymbolicLink() && (await rl(paths.agent(d.name)).catch(() => "")) === name) await ul(paths.agent(d.name)).catch(() => {});
+    }
     this.stores.delete(name);
     this.changed(name, "agents");
     return dest;
+  }
+
+  /**
+   * The person renamed an agent. Nothing that mentions its folder is rewritten (paths are written in
+   * too many places and ways to find them all): its folder moves to the new name and the old path
+   * becomes a link to it, so every old path still leads to its files. The old name is gone as an agent:
+   * not listed, not messageable, not reusable while its link is there. Backends find their sessions by
+   * id, so it carries on its conversation. Only while it isn't running anything.
+   */
+  async renameAgent(from: string, to: string): Promise<void> {
+    const { lstat, readlink, rename, symlink, unlink, readdir, readFile, writeFile } = await import("node:fs/promises");
+    const { validateName } = await import("../agent/agent.js");
+    to = to.trim();
+    const isDir = async (p: string) => (await lstat(p).catch(() => null))?.isDirectory() ?? false;
+    if (!(await isDir(paths.agent(from))) || !existsSync(join(paths.agent(from), "AGENT.md"))) throw new Error(`No agent called "${from}".`);
+    if (to === from) throw new Error(`It's already called ${from}.`);
+    const bad = validateName(to);
+    if (bad) throw new Error(bad);
+    const there = await lstat(paths.agent(to)).catch(() => null);
+    // One of its own old names: it can have that back (the link becomes its folder again).
+    const ownOld = there?.isSymbolicLink() && (await readlink(paths.agent(to)).catch(() => "")) === from;
+    if (there?.isSymbolicLink() && !ownOld) throw new Error(`"${to}" was another agent's name before it was renamed (its old folder path still leads there), so it can't be used.`);
+    if (there && !ownOld) throw new Error(`An agent called "${to}" already exists.`);
+    const busy =
+      this.mainRunning.has(from) ? "it's in a turn" : this.reflecting.has(from) ? "it's dreaming" : [...this.helperRuns.keys()].some((k) => k.startsWith(`${from}/`)) ? "its helpers are running" : null;
+    if (busy) throw new Error(`${from} can't be renamed right now: ${busy}. Try again once it's resting (or stop it first).`);
+    const woken: string[] = [];
+    this.renaming.set(from, woken);
+    try {
+      // Its watches and background jobs carry on under the new name: stop following them (the jobs keep running).
+      this.monitors.stopAgent(from);
+      if (ownOld) await unlink(paths.agent(to));
+      await rename(paths.agent(from), paths.agent(to));
+      // Relative, so the link holds wherever Overtime's folder is.
+      await symlink(to, paths.agent(from));
+      // Older names pointed here too: straight to the new name, never a chain.
+      for (const d of await readdir(paths.agentsDir(), { withFileTypes: true })) {
+        if (!d.isSymbolicLink() || d.name === from) continue;
+        const p = paths.agent(d.name);
+        if ((await readlink(p).catch(() => "")) === from) {
+          await unlink(p);
+          await symlink(to, p);
+        }
+      }
+      // Its own title, if it's the plain name (nothing else in its files is touched).
+      const md = join(paths.agent(to), "AGENT.md");
+      const text = await readFile(md, "utf8");
+      const retitled = text.replace(new RegExp(`^# ${from.replace(/[-]/g, "\\-")}\\s*$`, "m"), `# ${to}`);
+      if (retitled !== text) await writeFile(md, retitled);
+      this.stores.delete(from);
+      this.agentAborts.delete(from);
+      this.pendingWake.delete(from);
+      this.log(`renamed ${from} to ${to} (its old folder path is a link to the new one)`);
+      await this.store(to).pushInbox({
+        type: "system",
+        text: `You were renamed from ${from} to ${to}. Your folder is now ${paths.agent(to)}; the old path ${paths.agent(from)} still leads to it (a link), so nothing in your notes or scripts needs changing. Other agents reach you as ${to}; ${from} is no longer a name.`,
+      });
+      if ((await loadAgent(to)).state.status !== "stopped") await this.monitors.startAll(to);
+    } finally {
+      this.renaming.delete(from);
+    }
+    this.changed(from, "agents");
+    this.changed(to, "agents");
+    if (woken.length) this.wakeMain(to, woken.join("; "));
   }
 
   /** The person pressed wake. A new agent has nothing to do until it's been told its job. */
