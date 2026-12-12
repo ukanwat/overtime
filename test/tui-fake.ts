@@ -104,7 +104,7 @@ export function fakeData() {
     { name: "github", source: "shared", enabled: true, describe: "npx -y @modelcontextprotocol/server-github (GITHUB_TOKEN set)" },
     { name: "broken", source: "agent", enabled: true, describe: "uvx mcp-server-broken" },
   ];
-  return { agents, messages, settings, mcp, autoUpdate: true as boolean, notice: null as { text: string; tone: string } | null, thinkingLevels: undefined as { id: string; name: string }[] | undefined };
+  return { agents, messages, settings, mcp, autoUpdate: true as boolean, notice: null as { text: string; tone: string } | null, thinkingLevels: undefined as { id: string; name: string }[] | undefined, global: { backend: "claude", model: null, dailyBudgetUsd: 10, dailyTokenBudget: 100e6, turnTimeoutMinutes: 180, protect: [] as string[], dream: true, mcpServers: [{ name: "github", describe: "npx -y @modelcontextprotocol/server-github" }] } as Record<string, any>, archived: [{ name: "old-scout", archivedAt: new Date(now - 3 * 86400000).toISOString(), folder: "old-scout-2026-01-01T00-00-00-000Z", dir: "/Users/me/overtime/archive/old-scout-2026-01-01T00-00-00-000Z" }, { name: "repo-keeper", archivedAt: new Date(now - 9 * 86400000).toISOString(), folder: "repo-keeper-2025-12-01T00-00-00-000Z", dir: "/Users/me/overtime/archive/repo-keeper-2025-12-01T00-00-00-000Z" }] as any[] };
 }
 
 export class FakeClient {
@@ -191,10 +191,26 @@ export class FakeClient {
       case "defaults":
         return { backend: "claude", model: null, dailyBudgetUsd: 10, dailyTokenBudget: 100e6 };
       case "globalSettings":
-        return { autoUpdate: d.autoUpdate ?? true, version: "0.7.9" };
-      case "setGlobal":
-        d.autoUpdate = params.autoUpdate;
+        return { autoUpdate: d.autoUpdate ?? true, version: "0.7.9", ...d.global };
+      case "setGlobal": {
+        if (params.autoUpdate !== undefined) d.autoUpdate = params.autoUpdate;
+        const { autoUpdate: _a, ...rest } = params;
+        d.global = { ...d.global, ...rest };
         return { ok: true };
+      }
+      case "archived":
+        return d.archived;
+      case "unarchive": {
+        const a = d.archived.find((x: any) => x.folder === params.name);
+        if (!a) throw new Error(`No archived agent called "${params.name}".`);
+        const name = params.as ?? a.name;
+        if (d.agents.some((x: any) => x.name === name)) throw new Error(`An agent called "${name}" exists now. Give this one another name.`);
+        d.archived = d.archived.filter((x: any) => x !== a);
+        d.agents.push({ ...d.agents[0], name, status: "stopped", waiting: 0, unread: 0 });
+        d.settings[name] = { ...d.settings[d.agents[0].name] };
+        d.messages[name] = [];
+        return { name };
+      }
       case "updateNotice": {
         // Said once, as the daemon does.
         const n = d.notice ?? null;

@@ -2386,6 +2386,61 @@ export class Runtime extends EventEmitter implements ToolHost {
     if (woken.length) this.wakeMain(to, woken.join("; "));
   }
 
+  /** Every agent's watches again, under the rules as they are now (after the protected paths changed). */
+  async restartWatches(): Promise<void> {
+    for (const a of await listAgents()) {
+      if (a.state.status === "stopped") continue;
+      this.monitors.stopAgent(a.name);
+      await this.monitors.startAll(a.name);
+    }
+  }
+
+  /** Archived agents, newest first: their name, when they were archived, and the folder they're kept in. */
+  async archived(): Promise<{ name: string; archivedAt: string | null; folder: string; dir: string }[]> {
+    const { readdir } = await import("node:fs/promises");
+    const out: { name: string; archivedAt: string | null; folder: string; dir: string }[] = [];
+    for (const d of await readdir(paths.archiveDir(), { withFileTypes: true }).catch(() => [])) {
+      if (!d.isDirectory() || !existsSync(join(paths.archiveDir(), d.name, "AGENT.md"))) continue;
+      const m = /^(.*)-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(d.name);
+      out.push({ name: m ? m[1] : d.name, archivedAt: m ? `${m[2]}T${m[3]}:${m[4]}:${m[5]}.${m[6]}Z` : null, folder: d.name, dir: join(paths.archiveDir(), d.name) });
+    }
+    return out.sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+  }
+
+  /**
+   * Bring an archived agent back, with everything it had. It comes back stopped, to be started when the
+   * person wants. Under its own name, unless that's taken now (then under the name given).
+   */
+  async unarchive(which: string, as?: string): Promise<string> {
+    const { rename, lstat } = await import("node:fs/promises");
+    const { validateName } = await import("../agent/agent.js");
+    const all = await this.archived();
+    // By its folder, or by its name (the most recently archived of that name).
+    const hit = all.find((a) => a.folder === which) ?? all.find((a) => a.name === which);
+    if (!hit) throw new Error(`No archived agent called "${which}". See them with: overtime archived`);
+    const name = (as ?? "").trim() || hit.name;
+    const bad = validateName(name);
+    if (bad) throw new Error(bad);
+    const there = await lstat(paths.agent(name)).catch(() => null);
+    if (there?.isSymbolicLink()) throw new Error(`"${name}" was another agent's name before it was renamed, so it can't be used. Give it another name.`);
+    if (there) throw new Error(`An agent called "${name}" exists now. Give this one another name.`);
+    await mkdir(paths.agentsDir(), { recursive: true });
+    await rename(hit.dir, paths.agent(name));
+    if (name !== hit.name) {
+      const { readFile, writeFile } = await import("node:fs/promises");
+      const md = join(paths.agent(name), "AGENT.md");
+      const text = await readFile(md, "utf8");
+      const retitled = text.replace(new RegExp(`^# ${hit.name.replace(/[-]/g, "\\-")}\\s*$`, "m"), `# ${name}`);
+      if (retitled !== text) await writeFile(md, retitled);
+    }
+    await updateState(name, { status: "stopped", nextWake: null, activity: "stopped", inflightTurn: null } as any);
+    this.agentAborts.delete(name);
+    this.stores.delete(name);
+    this.log(`unarchived ${hit.folder} as ${name} (stopped until started)`);
+    this.changed(name, "agents");
+    return name;
+  }
+
   /** The person pressed wake. A new agent has nothing to do until it's been told its job. */
   async wakeNow(name: string): Promise<void> {
     const a = await loadAgent(name);

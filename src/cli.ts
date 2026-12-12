@@ -61,6 +61,9 @@ function HELP(): string {
         ["overtime set autoUpdate=on|off", "whether Overtime updates itself to new versions (on by default)"],
         ["overtime rename <name> <new-name>", "rename an agent (its old folder path keeps working)"],
         ["overtime archive <name>", "stop an agent for good and move its folder away"],
+        ["overtime archived", "the archived agents"],
+        ["overtime unarchive <name> [new-name]", "bring an archived agent back (stopped, with everything it had)"],
+        ["overtime defaults [key=value…]", "Overtime's own settings: backend= model= budget= tokens= protect= dream= turnLimit= autoUpdate="],
       ],
     ],
     [
@@ -281,7 +284,7 @@ function parseSettings(args: string[]): Record<string, unknown> {
 
 // ---------- commands ----------
 
-const KNOWN = ["show", "new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive", "rename"];
+const KNOWN = ["show", "new", "ls", "list", "send", "messages", "answer", "settings", "stop", "start", "wake", "set", "models", "archive", "rename", "archived", "unarchive", "defaults"];
 
 /** What may be run from inside an agent (its shell carries OVERTIME_AGENT): reading only. */
 const AGENT_OK = ["help", "--help", "-h", "version", "--version", "-v", "ls", "list", "messages", "settings", "models"];
@@ -567,6 +570,63 @@ async function main() {
           print();
         }
         print(gray("Choose with: overtime set <name> backend=<backend> model=<id> thinking=<level>"));
+        break;
+      }
+      case "archived": {
+        const list = await call<{ name: string; archivedAt: string | null; folder: string }[]>("archived");
+        if (!list.length) {
+          print(gray("No archived agents."));
+          break;
+        }
+        const w = Math.max(...list.map((a) => a.name.length)) + 2;
+        for (const a of list) print(`  ${a.name.padEnd(w)}${gray(a.archivedAt ? `archived ${new Date(a.archivedAt).toLocaleString()}` : a.folder)}`);
+        print();
+        print(gray("Bring one back with: ") + cmdText("overtime unarchive <name>"));
+        break;
+      }
+      case "unarchive": {
+        const name = need(rest[0], "overtime unarchive <name> [new-name]");
+        const r = await call<{ name: string }>("unarchive", { name, as: rest[1] });
+        ok(`${bold(r.name)} is back, stopped, with everything it had. Start it with ${cmdText(`overtime start ${r.name}`)}.`);
+        break;
+      }
+      case "defaults": {
+        if (!rest.length) {
+          const g = await call<any>("globalSettings");
+          const row = (k: string, v: string, note = "") => print(`  ${gray(k.padEnd(14))}${v}${note ? gray(`   ${note}`) : ""}`);
+          print(bold("Overtime") + gray(`  ${g.version}`));
+          row("backend", g.backend, "for new agents");
+          row("model", g.model ?? "default", "for new agents");
+          row("budget", `$${g.dailyBudgetUsd} a day`, "per agent, unless it has its own");
+          row("tokens", g.dailyTokenBudget ? `${Number(g.dailyTokenBudget).toLocaleString()} a day` : "no limit", "per agent, unless it has its own");
+          row("protect", g.protect.length ? g.protect.join(", ") : "nothing", "no agent may write there");
+          row("dream", g.dream ? "on" : "off", "for agents that don't set their own");
+          row("turnLimit", `${g.turnTimeoutMinutes} min`, "longest a turn may run");
+          row("autoUpdate", g.autoUpdate ? "on" : "off");
+          row("mcp", g.mcpServers.length ? g.mcpServers.map((m: any) => m.name).join(", ") : "none", "shared by every agent");
+          print();
+          print(gray("Change with: ") + cmdText("overtime defaults backend=codex budget=20 dream=off"));
+          break;
+        }
+        const patch: Record<string, unknown> = {};
+        for (const kv of rest) {
+          const i = kv.indexOf("=");
+          if (i < 1) fail(`"${kv}" isn't key=value.`, "e.g. overtime defaults budget=20");
+          const k = kv.slice(0, i);
+          const v = kv.slice(i + 1);
+          const onOff = (x: string) => (/^(on|true|yes)$/i.test(x) ? true : /^(off|false|no)$/i.test(x) ? false : fail(`"${x}" isn't on or off.`, `${k}=on or ${k}=off`));
+          if (k === "backend") patch.backend = v;
+          else if (k === "model") patch.model = v === "" || v === "default" ? null : v;
+          else if (k === "budget") patch.dailyBudgetUsd = Number(v.replace(/^\$/, ""));
+          else if (k === "tokens") patch.dailyTokenBudget = SETTINGS.tokens(v)[1];
+          else if (k === "protect") patch.protect = !v || /^(none|nothing)$/i.test(v) ? null : v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x === "~" || x.startsWith("~/") ? homedir() + x.slice(1) : x));
+          else if (k === "dream") patch.dream = onOff(v);
+          else if (k === "turnLimit") patch.turnTimeoutMinutes = Number(v.replace(/m(in)?$/i, ""));
+          else if (k === "autoUpdate") patch.autoUpdate = onOff(v);
+          else fail(`Unknown setting "${k}".`, "backend= model= budget= tokens= protect= dream= turnLimit= autoUpdate=");
+        }
+        await call("setGlobal", patch, 120_000);
+        ok(`Overtime settings saved. ${gray("New agents use the defaults; every agent's next turn uses the rest.")}`);
         break;
       }
       case "rename": {

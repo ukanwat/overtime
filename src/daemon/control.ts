@@ -282,15 +282,96 @@ export class ControlServer {
       return { ok: true };
     },
     /** Settings for all of Overtime (not one agent's), and the version running. */
-    globalSettings: async () => ({ autoUpdate: (await loadSettings()).autoUpdate !== false, version: packageVersion() }),
-    setGlobal: async ({ autoUpdate }) => {
-      if (typeof autoUpdate !== "boolean") throw new Error("autoUpdate is on or off.");
-      await saveSettings({ ...(await loadSettings()), autoUpdate });
-      this.log(`auto-update turned ${autoUpdate ? "on" : "off"}`);
+    /** Overtime's own settings: defaults for new agents, what all agents share, and updating. */
+    globalSettings: async () => {
+      const g = await loadSettings();
+      return {
+        autoUpdate: g.autoUpdate !== false,
+        version: packageVersion(),
+        backend: g.backend,
+        model: g.model,
+        dailyBudgetUsd: g.dailyBudgetUsd,
+        dailyTokenBudget: g.dailyTokenBudget,
+        turnTimeoutMinutes: g.turnTimeoutMinutes,
+        protect: g.protect ?? [],
+        dream: g.dream ?? g.reflect ?? true,
+        mcpServers: (g.mcpServers ?? []).map((m) => ({ name: m.name, describe: m.url ?? [m.command, ...(m.args ?? [])].join(" ") })),
+      };
+    },
+    setGlobal: async (patch) => {
+      const g = await loadSettings();
+      const next = { ...g };
+      const said: string[] = [];
+      if (patch.autoUpdate !== undefined) {
+        if (typeof patch.autoUpdate !== "boolean") throw new Error("autoUpdate is on or off.");
+        next.autoUpdate = patch.autoUpdate;
+        said.push(`auto-update ${patch.autoUpdate ? "on" : "off"}`);
+      }
+      if (patch.backend !== undefined) {
+        const b = String(patch.backend);
+        const known = await this.rt.backends();
+        if (!known.includes(b)) throw new Error(`Unknown backend "${b}". Choose one of: ${known.join(", ")}.`);
+        const { backendMissing } = await import("../acp/backends.js");
+        const missing = await backendMissing(b);
+        if (missing) throw new Error(missing);
+        // A model belongs to its backend: a new default backend starts on its own default model.
+        if (b !== g.backend && patch.model === undefined) next.model = null;
+        next.backend = b;
+        said.push(`backend ${b}`);
+      }
+      if (patch.model !== undefined) {
+        const m = patch.model === null || patch.model === "" || patch.model === "default" ? null : String(patch.model);
+        if (m) {
+          let offered: { id: string; name: string }[] | null = null;
+          try {
+            offered = await this.rt.models(next.backend);
+          } catch {}
+          const hit = offered?.find((x) => x.id.toLowerCase() === m.toLowerCase() || x.name.toLowerCase() === m.toLowerCase());
+          if (offered?.length && !hit) throw new Error(`${next.backend} doesn't offer a model called "${m}". See them with: overtime models ${next.backend}`);
+          next.model = hit?.id ?? m;
+        } else next.model = null;
+        said.push(`model ${next.model ?? "default"}`);
+      }
+      if (patch.dailyBudgetUsd !== undefined) {
+        const n = Number(patch.dailyBudgetUsd);
+        if (!Number.isFinite(n) || n < 0) throw new Error("The daily budget is a number of dollars.");
+        next.dailyBudgetUsd = n;
+        said.push(`budget $${n}/day`);
+      }
+      if (patch.dailyTokenBudget !== undefined) {
+        const n = patch.dailyTokenBudget === null ? null : Number(patch.dailyTokenBudget);
+        if (n !== null && !(Number.isFinite(n) && n > 0)) throw new Error("The token budget is a positive number of tokens, or none.");
+        next.dailyTokenBudget = n;
+        said.push(`tokens ${n === null ? "no limit" : n}`);
+      }
+      if (patch.turnTimeoutMinutes !== undefined) {
+        const n = Number(patch.turnTimeoutMinutes);
+        if (!Number.isFinite(n) || n < 5) throw new Error("The turn time limit is a number of minutes, 5 or more.");
+        next.turnTimeoutMinutes = Math.round(n);
+        said.push(`turn limit ${Math.round(n)} min`);
+      }
+      if (patch.protect !== undefined) {
+        const { expandHome } = await import("../agent/agent.js");
+        const { resolve } = await import("node:path");
+        const list = patch.protect === null ? [] : (Array.isArray(patch.protect) ? patch.protect : [patch.protect]).map((p: unknown) => resolve(expandHome(String(p).trim()))).filter((p: string) => p !== "/");
+        next.protect = [...new Set(list)] as string[];
+        said.push(`protected ${next.protect.length ? next.protect.join(", ") : "nothing"}`);
+      }
+      if (patch.dream !== undefined) {
+        next.dream = patch.dream !== false && patch.dream !== "false" && patch.dream !== "off";
+        delete (next as any).reflect;
+        said.push(`dreams ${next.dream ? "on" : "off"}`);
+      }
+      await saveSettings(next);
+      this.log(`Overtime settings changed: ${said.join(", ")}`);
       // Turned on: look for a newer version now rather than at tomorrow's check.
-      if (autoUpdate) void this.updater?.check("auto-update was turned on").catch(() => {});
+      if (patch.autoUpdate === true) void this.updater?.check("auto-update was turned on").catch(() => {});
+      // Protected paths apply to watches and jobs too: they run under the rules they started with.
+      if (patch.protect !== undefined) await this.rt.restartWatches();
       return { ok: true };
     },
+    archived: async () => this.rt.archived(),
+    unarchive: async ({ name, as }) => ({ name: await this.rt.unarchive(String(name), as ? String(as) : undefined) }),
     /** What the app says once about updating ("Updated to 0.7.9", or an update that needs the person). */
     updateNotice: async () => takeNotice(),
     limits: async () => readLimits(),

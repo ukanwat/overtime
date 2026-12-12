@@ -113,7 +113,22 @@ interface PickItem {
   typed?: (text: string) => void | Promise<void>;
 }
 
-type Field = "backend" | "model" | "budget" | "tokens" | "workspace" | "protect" | "name";
+type Field = "backend" | "model" | "budget" | "tokens" | "workspace" | "protect" | "name" | "turnLimit";
+
+/** Overtime's own settings, as the background process gives them. */
+type GlobalView = {
+  autoUpdate: boolean;
+  version: string;
+  backend?: string;
+  model?: string | null;
+  dailyBudgetUsd?: number;
+  dailyTokenBudget?: number | null;
+  turnTimeoutMinutes?: number;
+  protect?: string[];
+  dream?: boolean;
+  mcpServers?: { name: string; describe: string }[];
+};
+type ArchivedView = { name: string; archivedAt: string | null; folder: string; dir: string };
 
 interface SettingsRow {
   label: string;
@@ -145,7 +160,7 @@ type NewAgentDraft = {
   status?: { name: string; missing: string | null }[];
   ready?: Promise<void>;
 };
-type SettingsOverlay = { kind: "settings"; data: AgentSettingsView | null; extra: any; mcp?: McpEntry[]; mcpStatus?: McpStatus; global?: { autoUpdate: boolean; version: string }; idx: number; sel?: string; editing?: Field; error?: string; draft?: NewAgentDraft };
+type SettingsOverlay = { kind: "settings"; data: AgentSettingsView | null; extra: any; mcp?: McpEntry[]; mcpStatus?: McpStatus; global?: GlobalView; page?: "overtime"; archived?: ArchivedView[]; idx: number; sel?: string; editing?: Field; error?: string; draft?: NewAgentDraft };
 type Overlay =
   | null
   | { kind: "help" }
@@ -627,7 +642,7 @@ export class SkillCompletion implements AutocompleteProvider {
   }
 }
 
-const FIELD_LABEL: Record<Field, string> = { backend: "Backend", model: "Model", budget: "Daily budget", tokens: "Token budget", workspace: "Workspace", protect: "Protected paths", name: "Name" };
+const FIELD_LABEL: Record<Field, string> = { backend: "Backend", model: "Model", budget: "Daily budget", tokens: "Token budget", workspace: "Workspace", protect: "Protected paths", name: "Name", turnLimit: "Turn time limit" };
 
 /** The whole screen: agents on the left like DMs, the selected agent's messages on the right, a composer below. */
 export class App implements Component {
@@ -1072,6 +1087,7 @@ export class App implements Component {
     // With questions open, Tab goes through them (and a card's own questions), then back to your message;
     // ⇧Tab the other way. Settings stay on → and Ctrl+P.
     if (!this.onNewRow && this.open.length && (matchesKey(data, Key.tab) || matchesKey(data, Key.shift("tab")))) return this.tabQuestions(matchesKey(data, Key.tab) ? 1 : -1);
+    if (matchesKey(data, Key.ctrl("g"))) return this.showOvertime();
     if (matchesKey(data, Key.tab) || matchesKey(data, Key.ctrl("p"))) return this.showSettings();
     const typing = this.typing();
     // → moves right, into the selected agent's settings (← or Esc comes back), as long as you aren't typing.
@@ -1700,7 +1716,144 @@ export class App implements Component {
     this.tui.requestRender();
   }
 
+  /** Overtime's own settings and its archived agents, in one page (Ctrl+G, from anywhere). */
+  private async showOvertime(): Promise<void> {
+    const o: SettingsOverlay = { kind: "settings", page: "overtime", data: null, extra: null, idx: 0 };
+    this.overlay = o;
+    this.tui.requestRender();
+    await this.loadSettings(o);
+    const rows = this.settingsRows(o);
+    this.selectSetting(o, rows, rows.findIndex((r) => !!(r.field || r.run)));
+    this.tui.requestRender();
+  }
+
+  private overtimeRows(o: SettingsOverlay): SettingsRow[] {
+    const g = o.global;
+    if (!g) return [];
+    const rows: SettingsRow[] = [
+      { label: "New agents", heading: true },
+      { label: "Backend", field: "backend", value: g.backend ?? "claude", note: "what new agents run on" },
+      { label: "Model", field: "model", value: g.model ?? "default", note: g.model ? "" : "the backend's choice" },
+      { label: "Daily budget", field: "budget", value: `$${fmtMoney(g.dailyBudgetUsd ?? 0)} a day`, note: "each agent, unless it has its own" },
+      { label: "Token budget", field: "tokens", value: g.dailyTokenBudget ? `${fmtTokens(g.dailyTokenBudget)} a day` : "none", note: "each agent, unless it has its own" },
+      { label: "All agents", heading: true },
+      { label: "Protected paths", field: "protect", value: g.protect?.length ? `${g.protect.length} path${g.protect.length === 1 ? "" : "s"}` : "nothing", note: g.protect?.length ? g.protect.map(tilde).join(", ") : "they can write anywhere you can" },
+      {
+        label: "Dreams",
+        key: "gdream",
+        value: g.dream === false ? "off" : "on",
+        note: g.dream === false ? "off unless an agent turns them on (Enter: turn on)" : "once a day while idle (Enter: turn off)",
+        stay: true,
+        run: async () => {
+          await this.c.call("setGlobal", { dream: g.dream === false });
+          this.say(`Dreams ${g.dream === false ? "on" : "off"} for agents that don't set their own.`, "ok");
+        },
+      },
+      { label: "Turn time limit", field: "turnLimit", value: `${g.turnTimeoutMinutes ?? 180} min`, note: "longest a turn may run" },
+      { label: "Shared MCP servers", heading: true },
+      ...(g.mcpServers?.length ? g.mcpServers.map((m): SettingsRow => ({ label: m.name, key: `gmcp:${m.name}`, note: m.describe })) : [{ label: "none", key: "gmcp:none", note: "add one: overtime mcp add" } as SettingsRow]),
+      { label: "Overtime", heading: true },
+      {
+        label: "Auto-update",
+        key: "autoUpdate",
+        value: g.autoUpdate ? "on" : "off",
+        note: g.autoUpdate ? `updates itself; now ${g.version}` : `now ${g.version}; update by hand`,
+        stay: true,
+        run: () => this.toggleAutoUpdate(g.autoUpdate),
+      },
+      { label: "Archived agents", heading: true },
+      ...(o.archived?.length
+        ? o.archived.map((a): SettingsRow => ({ label: a.name, key: `arch:${a.folder}`, note: a.archivedAt ? `archived ${new Date(a.archivedAt).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}` : a.folder, run: () => this.showArchived(a, o) }))
+        : [{ label: "none", key: "arch:none", note: "archived agents show here, to bring back" } as SettingsRow]),
+    ];
+    return rows;
+  }
+
+  /** An archived agent: bring it back (stopped, with everything it had), or look at its folder. */
+  private showArchived(a: ArchivedView, back: SettingsOverlay): void {
+    const taken = this.agents.some((x) => x.name === a.name);
+    const bring = (as?: string) => async () => {
+      try {
+        const r = await this.c.call<{ name: string }>("unarchive", { name: a.folder, ...(as ? { as } : {}) }, 60_000);
+        this.overlay = null;
+        this.selName = r.name;
+        await this.refresh();
+        const i = this.agents.findIndex((x) => x.name === r.name);
+        if (i >= 0) this.select(i);
+        this.say(`${r.name} is back, stopped, with everything it had. Start it from its settings (Stop/Start) when you want.`, "ok");
+      } catch (e) {
+        this.say(friendly(e), "err");
+      }
+    };
+    const items: PickItem[] = [];
+    if (!taken) items.push({ label: "Unarchive", note: "it comes back stopped; start it when you want", run: bring() });
+    items.push({ label: taken ? "Unarchive as…" : "Unarchive under another name", note: taken ? `"${a.name}" is taken now: type a new name` : "type a name", typed: (name) => bring(name.trim())() });
+    items.push({ label: "Open its folder", note: tilde(a.dir), run: () => this.openLink(a.dir) });
+    setText(this.fieldInput, "");
+    this.overlay = { kind: "pick", title: `${a.name} (archived)`, items, idx: 0, back };
+    this.tui.requestRender();
+  }
+
+  /** The default backend for new agents, then its model. */
+  private async showGlobalBackendPicker(o: SettingsOverlay): Promise<void> {
+    const status = (await this.get<{ name: string; missing: string | null }[]>("backendStatus").catch(() => null)) ?? [];
+    const cur = o.global?.backend ?? "claude";
+    const items: PickItem[] = status.map((b) => ({
+      label: b.name,
+      current: b.name === cur,
+      note: b.missing ? "not installed" : b.name === cur ? "current" : undefined,
+      run: b.missing ? () => this.say(b.missing!, "err") : () => this.showGlobalModelPicker(o, b.name),
+    }));
+    this.overlay = { kind: "pick", title: "New agents run on", items, idx: Math.max(0, items.findIndex((i) => i.current)), back: o };
+    this.tui.requestRender();
+  }
+
+  private async showGlobalModelPicker(o: SettingsOverlay, backend: string): Promise<void> {
+    const title = `${backend} models for new agents`;
+    this.show({ kind: "pick", title, items: [], idx: 0, loading: `Asking ${backend} which models it offers…`, back: o });
+    let models: { id: string; name: string }[] = [];
+    try {
+      models = cleanDeep(await this.c.call("models", { backend }, 90_000)) ?? [];
+    } catch (e) {
+      if (this.overlay?.kind === "pick" && this.overlay.title === title) this.say(`Couldn't get ${backend}'s models: ${friendly(e)}`, "err");
+    }
+    if (this.overlay?.kind !== "pick" || this.overlay.title !== title) return;
+    const same = backend === o.global?.backend;
+    const apply = (model: string | null) => async () => {
+      try {
+        await this.c.call("setGlobal", { backend, model: model ?? "default" }, 120_000);
+        this.say(`New agents will use ${backend} · ${model ?? "its default model"}.`, "ok");
+      } catch (e) {
+        this.say(friendly(e), "err");
+      }
+      await this.loadSettings(o);
+      this.show(o);
+    };
+    const items: PickItem[] = models.some((m) => m.id === "default") ? [] : [{ label: "Default", note: same && !o.global?.model ? "current" : `whatever ${backend} picks`, current: same && !o.global?.model, run: apply(null) }];
+    for (const m of models) {
+      const isDefault = m.id === "default";
+      const cur = same && (isDefault ? !o.global?.model : o.global?.model === m.id);
+      items.push({ label: m.name || m.id, note: cur ? "current" : undefined, current: cur, run: apply(isDefault ? null : m.id) });
+    }
+    setText(this.fieldInput, "");
+    items.push({ label: "Other model", note: "type its id", typed: (id) => apply(id.trim())() });
+    const cur = items.findIndex((i) => i.current);
+    this.overlay = { kind: "pick", title, items, idx: cur >= 0 ? cur : 0, back: o };
+    this.tui.requestRender();
+  }
+
   private async loadSettings(o: SettingsOverlay): Promise<void> {
+    if (o.page === "overtime") {
+      try {
+        o.global = await this.get<GlobalView>("globalSettings");
+        o.archived = (await this.get<ArchivedView[]>("archived").catch(() => [])) ?? [];
+        o.data = {} as AgentSettingsView; // loaded
+        o.error = undefined;
+      } catch (e) {
+        o.error = friendly(e);
+      }
+      return;
+    }
     const a = this.agent;
     if (!a) return;
     try {
@@ -1733,6 +1886,7 @@ export class App implements Component {
   }
 
   private settingsRows(o: SettingsOverlay): SettingsRow[] {
+    if (o.page === "overtime") return this.overtimeRows(o);
     if (o.draft) return this.draftRows(o, o.draft);
     const a = this.agent!;
     const d = o.data;
@@ -1813,6 +1967,7 @@ export class App implements Component {
               stay: true,
               run: () => this.toggleAutoUpdate(o.global!.autoUpdate),
             } as SettingsRow,
+            { label: "Overtime settings…", key: "overtimePage", note: "defaults, shared settings, archived agents (Ctrl+G)", run: () => this.showOvertime() } as SettingsRow,
           ]
         : []),
     ];
@@ -1910,6 +2065,7 @@ export class App implements Component {
       if (row.field === "backend") return this.showBackendPicker(true, o);
       if (row.field === "model") return this.showModelPicker(this.draftRunsOn(o.draft), this.draftRunsOn(o.draft).backend, true, o);
     }
+    if (o.page === "overtime" && (row.field === "backend" || row.field === "model")) return row.field === "backend" ? this.showGlobalBackendPicker(o) : this.showGlobalModelPicker(o, o.global?.backend ?? "claude");
     if (row.field === "backend") return this.showBackendPicker(true);
     if (row.field === "model") return this.showModelPicker(this.agent!, o.data?.backend ?? this.agent!.backend, true);
     if (row.field) {
@@ -1917,7 +2073,16 @@ export class App implements Component {
       o.error = undefined;
       const d = o.data;
       const p = o.draft?.patch;
-      const v = p
+      const g = o.page === "overtime" ? o.global : undefined;
+      const v = g
+        ? row.field === "budget"
+          ? fmtMoney(g.dailyBudgetUsd ?? 0)
+          : row.field === "tokens"
+            ? String(g.dailyTokenBudget ?? "")
+            : row.field === "turnLimit"
+              ? String(g.turnTimeoutMinutes ?? 180)
+              : (g.protect ?? []).map(tilde).join(", ")
+        : p
         ? row.field === "budget"
           ? fmtMoney(p.dailyBudgetUsd ?? o.draft!.defaults?.dailyBudgetUsd ?? 0)
           : row.field === "tokens"
@@ -1966,6 +2131,24 @@ export class App implements Component {
         if (!existsSync(p) || !statSync(p).isDirectory()) return bad(`There's no folder at ${tilde(p)}.`);
         patch.workspace = p;
       }
+    }
+    if (o.editing === "turnLimit") {
+      const n = Number(raw.replace(/\s*m(in(utes)?)?$/i, ""));
+      if (!raw || !Number.isFinite(n) || n < 5) return bad("Type a number of minutes, 5 or more.");
+      patch.turnTimeoutMinutes = Math.round(n);
+    }
+    if (o.page === "overtime") {
+      try {
+        await this.c.call("setGlobal", patch, 60_000);
+      } catch (e) {
+        return bad(friendly(e));
+      }
+      const label = FIELD_LABEL[o.editing!];
+      o.editing = undefined;
+      o.error = undefined;
+      this.say(`${label} saved for Overtime.`, "ok");
+      await this.loadSettings(o);
+      return this.tui.requestRender();
     }
     if (o.editing === "name") {
       const a = this.agent!;
@@ -2416,6 +2599,7 @@ export class App implements Component {
     lines.push(pad(`${accent("1")}  Type a name below and press ${bold("Enter")}.`));
     lines.push(pad(`${accent("2")}  Tell it what it's for, in plain words.`));
     lines.push(pad(`${accent("3")}  It writes down its job and gets started.`), "");
+    lines.push(pad(muted(`Defaults for new agents, archived agents: ${bold("Ctrl+G")}`)), "");
     if (err) lines.push(...wrap(`${red("✗")} ${red(err)}`));
     else if (name) {
       // The way on: a filled button in the accent, which a click presses as Enter does.
@@ -2887,7 +3071,7 @@ export class App implements Component {
   }
 
   private renderSettings(o: SettingsOverlay, w: number, x: number, top: number, h: number): Line[] {
-    const title = o.draft ? `New agent · ${o.draft.name}` : `${this.agent?.name ?? ""} · settings`;
+    const title = o.page === "overtime" ? "Overtime · settings" : o.draft ? `New agent · ${o.draft.name}` : `${this.agent?.name ?? ""} · settings`;
     const iw = this.innerW(w);
     if (!o.data && !o.error && !o.draft) return this.framed(title, ["", muted(`${spinner()} Loading settings…`), ""], [], w, x, top, h);
     const rows = this.settingsRows(o);
@@ -2961,6 +3145,7 @@ export class App implements Component {
         "",
         muted("MOVING AROUND"),
         ...row("↑ ↓", "move between agents, and to + New agent"),
+        ...row("ctrl+g", "Overtime settings: defaults, shared settings, archived agents"),
         ...row("→ or Ctrl+P", "open the selected agent's settings (Tab too, when no question is open)"),
         ...row("← or Esc", "close a panel"),
         ...row("⇧↑ ⇧↓", "scroll the messages (Option+↑↓, PgUp PgDn and the mouse wheel work too)"),

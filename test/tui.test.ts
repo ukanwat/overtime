@@ -680,6 +680,56 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("ci-keeper · settings");
   });
 
+  it("opens Overtime's own settings with Ctrl+G, changes a default, and brings an archived agent back", async () => {
+    const { t, c, seen } = await open(120, 50);
+    await seen("Merge the dependency fix?");
+    t.press("\x07"); // Ctrl+G
+    await seen("Overtime · settings");
+    await seen("ARCHIVED AGENTS");
+    let s = await t.screen();
+    for (const x of ["NEW AGENTS", "Daily budget", "$10 a day", "ALL AGENTS", "Turn time limit", "180 min", "SHARED MCP SERVERS", "github", "Auto-update", "old-scout"]) expect(s).toContain(x);
+    // A default, typed in place.
+    for (let i = 0; i < 20 && !(await t.screen()).includes("› Daily budget"); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    t.press(KEY.enter);
+    for (let i = 0; i < 8; i++) t.press(KEY.bs);
+    t.type("25");
+    t.press(KEY.enter);
+    await seen("Daily budget saved for Overtime");
+    expect(c.calls.find((x) => x.method === "setGlobal")?.params).toEqual({ dailyBudgetUsd: 25 });
+    await seen("$25 a day");
+    // An archived agent whose name is free: back as it was.
+    for (let i = 0; i < 30 && !(await t.screen()).includes("› old-scout"); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    t.press(KEY.enter);
+    await seen("old-scout (archived)");
+    t.press(KEY.enter); // Unarchive
+    await seen("old-scout is back, stopped");
+    expect(c.calls.find((x) => x.method === "unarchive")?.params).toEqual({ name: "old-scout-2026-01-01T00-00-00-000Z" });
+  });
+
+  it("asks for a new name when an archived agent's name is taken now", async () => {
+    const { t, c, seen } = await open(120, 50);
+    await seen("Merge the dependency fix?");
+    t.press("\x07");
+    await seen("ARCHIVED AGENTS");
+    for (let i = 0; i < 40 && !(await t.screen()).match(/› repo-keeper\s+archived/); i++) {
+      t.press(KEY.down);
+      await sleep(20);
+    }
+    t.press(KEY.enter);
+    await seen("Unarchive as…");
+    expect(await t.screen()).not.toMatch(/^\s*│?\s*›?\s*Unarchive\s{2}/m);
+    t.type("keeper-old");
+    t.press(KEY.enter);
+    await seen("keeper-old is back");
+    expect(c.calls.find((x) => x.method === "unarchive")?.params).toEqual({ name: "repo-keeper-2025-12-01T00-00-00-000Z", as: "keeper-old" });
+  });
+
   it("takes a model typed by its id, one the backend's list doesn't show", async () => {
     const { t, c, seen } = await open();
     t.press(KEY.ctrlT);

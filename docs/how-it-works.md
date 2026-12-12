@@ -77,6 +77,11 @@ Its conversation carries on (backends find their sessions by id). The old name i
 not messageable, and not given to another agent while its link is there (archiving frees it). An agent
 can take back one of its own old names.
 
+**Overtime's own settings** live on one page in the app (Ctrl+G, or "Overtime settings…" in any agent's
+settings): the backend, model and budgets new agents start with, protected paths, dreams and the turn time
+limit for all agents, shared MCP servers, auto-update, and the archived agents, which you can bring back
+from there (stopped, with everything they had; under a new name if theirs is taken).
+
 **It never stops to wait for you.** When something is genuinely yours to decide, the agent asks,
 with its recommendation and short options you can answer with one key (or several, unless the
 options exclude each other), and carries on with everything else meanwhile: only the thing it asked
@@ -238,6 +243,9 @@ overtime answer <name> [<q>] <n> [note]
 overtime settings <name>            show its backend, model, budgets and workspace
 overtime set <name> key=value…      backend=  model=  thinking=  budget=  tokens=  workspace=  protect=  visibility=
 overtime rename <name> <new-name>   rename it; its old folder path keeps working (a link)
+overtime archived                   the archived agents
+overtime unarchive <name> [new-name] bring one back, stopped, with everything it had
+overtime defaults [key=value…]      Overtime's own settings (also Ctrl+G in the app)
 overtime models [backend]           the models a backend offers
 overtime stop|start|wake <name>
 overtime archive <name>             stop an agent for good and move its folder away
