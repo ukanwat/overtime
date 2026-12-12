@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   release:
+    # Only on the public repo: a private mirror pays for every minute (macOS ten times over).
+    if: github.repository == 'ukanwat/overtime'
     runs-on: ubuntu-latest
     environment: npm
     steps:

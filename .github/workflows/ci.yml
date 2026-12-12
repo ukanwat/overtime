@@ -12,6 +12,8 @@ concurrency:
 jobs:
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    # Only on the public repo: a private mirror pays for every minute (macOS ten times over).
+    if: github.repository == 'ukanwat/overtime'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -33,6 +35,8 @@ jobs:
 
   package:
     name: Package installs and runs
+    # Only on the public repo: a private mirror pays for every minute (macOS ten times over).
+    if: github.repository == 'ukanwat/overtime'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
