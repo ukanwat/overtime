@@ -910,7 +910,7 @@ describe("terminal app, with a scripted daemon", () => {
     await seen("Merge the dependency fix?");
     const archive = async () => {
       t.press("\x1b[C"); // → settings
-      await seen("CONTROL");
+      await seen("RUNS ON"); // its sections below may be scrolled out of view at first
       // Down until Archive… is the selected row, however many rows come before it.
       for (let i = 0; i < 30 && !(await t.screen()).includes("› Archive"); i++) {
         t.press(KEY.down);
@@ -1503,7 +1503,7 @@ describe("terminal app, with a scripted daemon", () => {
     const { t, c, seen } = await open();
     await seen("Merge the dependency fix?");
     t.press("\x1b[C"); // → settings
-    await seen("CONTROL");
+    await seen("RUNS ON"); // its sections below may be scrolled out of view at first
     for (let i = 0; i < 30 && !(await t.screen()).includes("› Stop"); i++) {
       t.press(KEY.down);
       await sleep(20);

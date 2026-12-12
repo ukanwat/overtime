@@ -2030,7 +2030,8 @@ export class App implements Component {
     const apply = (model: string | null) => async () => {
       if (draft) {
         // A thinking level belongs to a backend: a new backend starts at its own default.
-        Object.assign(draft.draft!.patch, { backend, model }, backend !== a.backend ? { thinking: null } : {});
+        Object.assign(draft.draft!.patch, { backend, model });
+        if (backend !== a.backend) delete draft.draft!.patch.thinking;
         draft.error = undefined;
         return this.show(draft);
       }
