@@ -1057,7 +1057,7 @@ export class App implements Component {
     }
     if (this.overlay) return this.overlayKey(data);
     if (this.listOpen) {
-      if (matchesKey(data, Key.up) || matchesKey(data, Key.down)) return this.select(this.sel + (matchesKey(data, Key.up) ? -1 : 1));
+      if (matchesKey(data, Key.up) || matchesKey(data, Key.down)) return this.step(matchesKey(data, Key.up) ? -1 : 1);
       // Enter (or → or Esc) opens the agent chosen; ← again goes back to it too.
       if ([Key.enter, Key.escape, Key.right, Key.left].some((k) => matchesKey(data, k))) {
         this.listOpen = false;
@@ -1125,7 +1125,7 @@ export class App implements Component {
         return this.tui.requestRender();
       }
       // Between agents, even on a question (Tab goes between questions): it waits for you here.
-      return this.select(this.sel + (matchesKey(data, Key.up) ? -1 : 1));
+      return this.step(matchesKey(data, Key.up) ? -1 : 1);
     }
     if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.pageDown)) return this.scrollBy(matchesKey(data, Key.pageUp) ? -PAGE : PAGE);
     if (!typing && matchesKey(data, Key.backspace) && this.pending.length) {
@@ -1159,6 +1159,12 @@ export class App implements Component {
     }
     this.input.handleInput(data);
     this.tui.requestRender();
+  }
+
+  /** ↑ or ↓ in the agent list; ↓ past "+ New agent" opens the Overtime settings row under it. */
+  private step(d: number): void {
+    if (d > 0 && this.sel === this.agents.length) return void this.showOvertime();
+    this.select(this.sel + d);
   }
 
   /** Move the selection through the agents and the "+ New agent" row; the right side follows. */
@@ -2502,7 +2508,7 @@ export class App implements Component {
     const lines: string[] = [this.renderBrand(w), ""];
     const per = 3;
     const count = this.agents.length + 1;
-    const visible = Math.max(1, Math.floor((h - 3) / per));
+    const visible = Math.max(1, Math.floor((h - 4) / per));
     const start = Math.max(0, Math.min(this.sel - Math.floor(visible / 2), count - visible));
     for (let idx = start; idx < Math.min(count, start + visible); idx++) {
       const on = idx === this.sel;
@@ -2527,6 +2533,13 @@ export class App implements Component {
       lines.push(this.selRow(l1, w, on), this.selRow(l2, w, on), "");
     }
     if (count > visible) lines.push(muted(`   ${Math.min(this.sel + 1, count)} of ${count}`));
+    // Overtime's own settings, kept on the bottom row: ↓ past "+ New agent" or a click opens them.
+    // (Not in a very short terminal, where every row goes to the agents.)
+    if (h >= 12 && lines.length < h) {
+      while (lines.length < h - 1) lines.push("");
+      this.hits.push({ row: TOP + lines.length, x0: 0, x1: w, act: () => void this.showOvertime() });
+      lines.push(muted(` ⚙ Overtime settings`));
+    }
     return lines;
   }
 
@@ -3144,8 +3157,8 @@ export class App implements Component {
       const body = [
         "",
         muted("MOVING AROUND"),
-        ...row("↑ ↓", "move between agents, and to + New agent"),
-        ...row("ctrl+g", "Overtime settings: defaults, shared settings, archived agents"),
+        ...row("↑ ↓", "move between agents, to + New agent, and on to Overtime settings"),
+        ...row("Ctrl+G", "Overtime settings: defaults, shared settings, archived agents (also the bottom row of the list)"),
         ...row("→ or Ctrl+P", "open the selected agent's settings (Tab too, when no question is open)"),
         ...row("← or Esc", "close a panel"),
         ...row("⇧↑ ⇧↓", "scroll the messages (Option+↑↓, PgUp PgDn and the mouse wheel work too)"),

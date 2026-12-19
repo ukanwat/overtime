@@ -63,7 +63,7 @@ overtime settings <name>      # show them
 overtime models [backend]     # the models (and thinking levels) a backend offers
 overtime rename <name> <new>  # rename (old folder path stays a link; old name retired)
 overtime archived             # archived agents; overtime unarchive <name> [new-name] brings one back (stopped)
-overtime defaults [k=v…]      # Overtime's own settings: backend= model= budget= tokens= protect= dream= turnLimit= autoUpdate= (app: Ctrl+G)
+overtime defaults [k=v…]      # Overtime's own settings: backend= model= budget= tokens= protect= dream= turnLimit= autoUpdate= (app: bottom row of the agent list, or Ctrl+G)
 ```
 
 `overtime set` accepts exactly these keys: `backend`, `model`, `thinking`, `budget`, `tokens`, `workspace`, `protect`, `visibility`.

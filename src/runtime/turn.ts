@@ -18,6 +18,14 @@ import { classify, limitInWords } from "./errors.js";
 /** reflect: a dream, a short session Overtime runs at most once a day to keep an agent's memory/ current. */
 export type SessionKind = "main" | "chat" | "helper" | "reflect";
 
+/**
+ * Claude keeps an agent's prompt cached for an hour on a subscription, so it stays warm between turns.
+ * Helpers are one short job: the 5-minute cache costs less to write. Your own setting wins.
+ */
+export function cacheEnv(backend: string, kind: SessionKind | undefined, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return backend === "claude" && kind === "helper" && !env.CLAUDE_CODE_PROMPT_CACHE_TTL ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" } : {};
+}
+
 export interface TurnOptions {
   /** The id for this run's log and usage row (the daemon passes its own, so all records of one turn match). */
   runId?: string;
@@ -225,7 +233,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
       hide: base.hidden,
       writeLayers: o.writable && sandboxAvailable().ok ? writeLayers([...o.writable, join(paths.meta(agent.name), "codex-home"), join(paths.meta(agent.name), "pi")], { overtimeHome: overtimeHome(), agentDir: agent.dir, workspace: eff.workspace }) : undefined,
       // Marks the backend and everything it starts as this agent's (see runtime/leftovers.ts).
-      env: { [AGENT_MARKER]: agent.name, ...(await isolationEnv(eff.backend, paths.meta(agent.name))), ...piEnv },
+      env: { [AGENT_MARKER]: agent.name, ...(await isolationEnv(eff.backend, paths.meta(agent.name))), ...piEnv, ...cacheEnv(eff.backend, o.kind) },
       mcpServers,
       onUpdate: (u) => {
         heard = Date.now();

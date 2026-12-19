@@ -77,8 +77,8 @@ Its conversation carries on (backends find their sessions by id). The old name i
 not messageable, and not given to another agent while its link is there (archiving frees it). An agent
 can take back one of its own old names.
 
-**Overtime's own settings** live on one page in the app (Ctrl+G, or "Overtime settings…" in any agent's
-settings): the backend, model and budgets new agents start with, protected paths, dreams and the turn time
+**Overtime's own settings** live on one page in the app (the "⚙ Overtime settings" row at the bottom of the agent list,
+Ctrl+G, or "Overtime settings…" in any agent's settings): the backend, model and budgets new agents start with, protected paths, dreams and the turn time
 limit for all agents, shared MCP servers, auto-update, and the archived agents, which you can bring back
 from there (stopped, with everything they had; under a new name if theirs is taken).
 
@@ -112,7 +112,8 @@ goes into its `AGENT.md`, where you can see every freedom it has been given.
 **It builds its own team.** For big work, the agent splits the job and runs helpers in parallel,
 each a separate session with only what it needs, in its own git worktree, on whichever backend and
 model suits it. The agent reviews what comes back before accepting it. Helpers are never black
-boxes: each one has its own transcript you can open.
+boxes: each one has its own transcript you can open. On Claude, helpers use the 5-minute prompt cache
+(one short job), while agents keep Claude's 1-hour cache between turns.
 
 **It checks daily budgets**, $100 and 100 million tokens per agent unless you set others. Spend is what the backend itself reports. On a Claude subscription
 your real limit is the plan's usage window, so Overtime reads that too: when you hit it, agents on

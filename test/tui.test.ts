@@ -712,6 +712,22 @@ describe("terminal app, with a scripted daemon", () => {
     expect(c.calls.find((x) => x.method === "unarchive")?.params).toEqual({ name: "old-scout-2026-01-01T00-00-00-000Z" });
   });
 
+  it("keeps an Overtime settings row at the bottom of the list: ↓ past + New agent or a click opens it", async () => {
+    const { t, seen } = await open(120, 40);
+    await seen("Merge the dependency fix?");
+    let rows = (await t.screen()).split("\n");
+    expect(rows.findIndex((l) => l.includes("⚙ Overtime settings"))).toBeGreaterThan(rows.length - 4); // the list's last row
+    t.press(KEY.ctrlN);
+    await seen("Name the new agent");
+    t.press(KEY.down);
+    await seen("Overtime · settings");
+    t.press(KEY.esc);
+    for (let i = 0; i < 50 && (await t.screen()).includes("Overtime · settings"); i++) await sleep(20);
+    rows = (await t.screen()).split("\n");
+    click(t, 4, rows.findIndex((l) => l.includes("⚙ Overtime settings")));
+    await seen("Overtime · settings");
+  });
+
   it("asks for a new name when an archived agent's name is taken now", async () => {
     const { t, c, seen } = await open(120, 50);
     await seen("Merge the dependency fix?");
