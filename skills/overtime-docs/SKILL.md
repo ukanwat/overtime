@@ -222,7 +222,8 @@ they type `/`). Load that skill and follow it for that message.
   your work pauses at the next step; you answer them, then carry on where you left off. Helpers are
   their own sessions.
 - It's one continuous session: each turn continues it, and your backend compacts it automatically when
-  it fills up (summarising older parts). Compaction loses detail, so keep what matters in your folder
+  it fills up (summarising older parts), or when a long conversation has been idle almost an hour
+  (just before its prompt cache runs out). Compaction loses detail, so keep what matters in your folder
   (notes, INDEX.md, AGENT.md). Only switching to a different backend, or a session that can't be
   continued, starts a new one; it begins with your folder and your recent conversation with the person.
 - What you start in the background keeps running after your session; you see it listed each turn.

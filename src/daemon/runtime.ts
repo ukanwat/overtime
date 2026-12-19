@@ -119,6 +119,40 @@ export function reflectEnabled(eff: { reflect: boolean }, env: NodeJS.ProcessEnv
 /** How long an agent must have been idle before a dream starts (no wait in the fast test mode). */
 export const REFLECT_SETTLE_MS = process.env.OVERTIME_FAST_RETRY ? 0 : REFLECT_IDLE_MS;
 
+/**
+ * Idle compaction: a backend keeps a session's prompt cached for a while after its last request. A turn that
+ * comes after that pays to send the whole conversation again, so a long conversation is compacted just before
+ * its cache runs out, while reading it is still cheap. How long each backend keeps it, measured from
+ * Overtime's own usage records (cache reads by idle time): Claude and Antigravity an hour. Backends not
+ * listed aren't compacted while idle.
+ */
+export const CACHE_WINDOW_MS: Record<string, number> = { claude: 3600_000, antigravity: 3600_000 };
+/** Compacted only when this much context is in use: a short conversation costs little to send again. */
+export const IDLE_COMPACT_MIN_TOKENS = 150_000;
+/** How long before its cache runs out a session is compacted, and the latest it may start (or it reads cold). */
+const IDLE_COMPACT_LEAD_MS = 5 * 60_000;
+const IDLE_COMPACT_LAST_MS = 60_000;
+const IDLE_COMPACT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Whether an idle agent's main session should be compacted now: it's asleep with a long conversation on a
+ * backend whose cache window is known, its cache runs out within IDLE_COMPACT_LEAD_MS, it wasn't compacted
+ * since its last turn, and nothing wakes it before then (that turn would still find the cache warm).
+ * OVERTIME_IDLE_COMPACT=0 turns it off.
+ */
+export function idleCompactDue(s: AgentState, backend: string, nextWake: Date | null, now = Date.now(), env: NodeJS.ProcessEnv = process.env): boolean {
+  const window = CACHE_WINDOW_MS[backend];
+  if (env.OVERTIME_IDLE_COMPACT === "0" || !window || s.status !== "asleep" || !s.mainSessionId || s.mainSessionBackend !== backend) return false;
+  if ((s.mainContextUsed ?? 0) < IDLE_COMPACT_MIN_TOKENS || !s.lastRunAt) return false;
+  const last = Date.parse(s.lastRunAt);
+  if (s.idleCompactedAt && Date.parse(s.idleCompactedAt) >= last) return false;
+  const expires = last + window;
+  if (now < expires - IDLE_COMPACT_LEAD_MS || now > expires - IDLE_COMPACT_LAST_MS) return false;
+  // A turn that starts before then finds it warm. One due right at the end (the default wake-up an hour after
+  // a turn, say) doesn't: the cache was last read before the turn ended.
+  return !(nextWake && nextWake.getTime() < expires - IDLE_COMPACT_LAST_MS);
+}
+
 /** What a dream would read: unread turns, how long their digest is, and when the newest began. */
 export type ReflectBacklog = { turns: number; chars: number; newest: Date | null };
 /**
@@ -229,6 +263,8 @@ export class Runtime extends EventEmitter implements ToolHost {
   private interrupted = new Set<string>();
   /** Each agent's running dream: cancelled when its main session has work to do, and done once its session has stopped. */
   private reflecting = new Map<string, { ctl: AbortController; done: Promise<void> }>();
+  /** Main sessions being compacted while their agent is idle (see idleCompactDue). */
+  private compacting = new Map<string, { ctl: AbortController; done: Promise<void> }>();
   /** Agents being renamed right now, with wake-ups that came meanwhile (passed on to the new name). */
   private renaming = new Map<string, string[]>();
   /** Cancels a single helper. */
@@ -441,6 +477,9 @@ export class Runtime extends EventEmitter implements ToolHost {
     // Real work comes first: a dream running now stops, and runs again another time.
     const reflecting = this.reflecting.get(agent);
     reflecting?.ctl.abort();
+    // So does a compaction: the turn goes on in the same session, and finds it warm (the compaction just read it).
+    const compacting = this.compacting.get(agent);
+    compacting?.ctl.abort();
     if (this.mainRunning.has(agent)) {
       const q = this.pendingWake.get(agent) ?? [];
       q.push(reason);
@@ -449,7 +488,7 @@ export class Runtime extends EventEmitter implements ToolHost {
     }
     // The main turn starts once the pass has actually stopped (a few seconds at most): until then its
     // session can still write memory/.
-    const run = (reflecting?.done ?? Promise.resolve())
+    const run = Promise.all([reflecting?.done, compacting?.done])
       .then(() => this.runMain(agent, reason))
       .catch((e) => {
         this.log(`[${agent}] main: ${e?.stack ?? e}`);
@@ -615,8 +654,23 @@ export class Runtime extends EventEmitter implements ToolHost {
       await this.refreshNextWake(a.name);
       this.changed(a.name, "state");
     }
+    // Idle with a long conversation whose cache is about to run out: compacted while reading it is still cheap.
+    if (!this.compacting.has(a.name) && !this.reflecting.has(a.name)) {
+      const eff = await effectiveSettings(a);
+      const next = a.state.nextWake ? new Date(a.state.nextWake) : null;
+      if (eff.backend === a.state.mainSessionBackend && idleCompactDue(a.state, eff.backend, next, now.getTime()) && !(await this.blocked(a.name))) {
+        const ctl = new AbortController();
+        const done = this.idleCompact(a.name, ctl)
+          .catch((e) => this.log(`[${a.name}] compacting: ${e?.stack ?? e}`))
+          .finally(() => {
+            if (this.compacting.get(a.name)?.ctl === ctl) this.compacting.delete(a.name);
+          });
+        this.compacting.set(a.name, { ctl, done });
+        return;
+      }
+    }
     // Idle (asleep, no main turn, no helpers): time to dream, if one is due.
-    const trigger = a.state.status === "asleep" && hasIdentity(a) && !this.reflecting.has(a.name) && !(await store.helpers()).some((h) => h.status === "running") ? await this.reflectTrigger(a, now) : null;
+    const trigger = a.state.status === "asleep" && hasIdentity(a) && !this.reflecting.has(a.name) && !this.compacting.has(a.name) && !(await store.helpers()).some((h) => h.status === "running") ? await this.reflectTrigger(a, now) : null;
     if (trigger) {
       const ctl = new AbortController();
       const done = this.reflect(a.name, trigger, ctl)
@@ -803,7 +857,7 @@ export class Runtime extends EventEmitter implements ToolHost {
       if (result.thinkingIssue) await this.thinkingIssue(agentName, result.thinkingIssue);
       if (result.usage2 && result.usage2.turnCostUsd == null) await this.noCostNotice(agentName, result.backend);
       this.gotThrough.set(result.backend, Date.now());
-      const patch: Partial<AgentState> = { status: hasIdentity(agent) ? "asleep" : "new", failures: 0, transientFailures: 0, troubleSince: null, lastError: null, signedOut: null, limitHits: [], mainSessionFiles: fileHashes(agent), mainSessionPrompt: promptVersion("main"), turnsSinceReflect: (agent.state.turnsSinceReflect ?? 0) + 1, activity: hasIdentity(agent) ? "resting" : "waiting for its job", ...(result.compacted ? { compactedSinceReflect: true } : {}) };
+      const patch: Partial<AgentState> = { status: hasIdentity(agent) ? "asleep" : "new", failures: 0, transientFailures: 0, troubleSince: null, lastError: null, signedOut: null, limitHits: [], mainSessionFiles: fileHashes(agent), mainSessionPrompt: promptVersion("main"), turnsSinceReflect: (agent.state.turnsSinceReflect ?? 0) + 1, activity: hasIdentity(agent) ? "resting" : "waiting for its job", mainContextUsed: result.context?.used ?? null, ...(result.compacted ? { compactedSinceReflect: true } : {}) };
       await updateState(agentName, patch);
       // A watch or repeating wake already brings it back; otherwise make sure it never goes quiet.
       const sched = await store.schedule();
@@ -933,6 +987,47 @@ export class Runtime extends EventEmitter implements ToolHost {
     await updateState(a.name, { reflectCursor: cursor });
     a.state.reflectCursor = cursor;
     return cursor;
+  }
+
+  /**
+   * Compact an idle agent's main session (see idleCompactDue) with the backend's own /compact. Quiet: not a
+   * turn of the agent's (it isn't woken, nothing is said), but its cost counts like any other.
+   */
+  private async idleCompact(agentName: string, ctl: AbortController): Promise<void> {
+    const a = await loadAgent(agentName);
+    const used = a.state.mainContextUsed ?? 0;
+    // Marked first: tried once per idle spell, whatever happens.
+    await updateState(agentName, { idleCompactedAt: new Date().toISOString() });
+    // The same tools as its turns: they're part of what the backend has cached, so anything else would read it cold.
+    const { ctx, mcp } = this.tools.open({ agent: agentName, kind: "main", depth: 0 });
+    try {
+      const r = await runTurn({
+        runId: newId("compact"),
+        agent: agentName,
+        kind: "compact",
+        reason: "compacting its conversation before the cache runs out",
+        text: "/compact",
+        resumeSessionId: a.state.mainSessionId,
+        extraMcp: [mcp],
+        timeoutMs: IDLE_COMPACT_TIMEOUT_MS,
+        signal: this.signalFor(agentName, ctl.signal),
+        onUpdate: () => {
+          this.lastProgress = Date.now();
+        },
+        log: this.log,
+      });
+      this.gotThrough.set(r.backend, Date.now());
+      // The next turn starts from the summary. Claude reports the smaller context at once; Antigravity reports
+      // the compaction's own request, so its size is known only after the next turn.
+      const after = r.context?.used ?? null;
+      const smaller = after != null && after < used;
+      await updateState(agentName, { mainContextUsed: smaller ? after : null, compactedSinceReflect: true });
+      this.log(`[${agentName}] compacted its conversation while idle (${Math.round(used / 1000)}k tokens${smaller ? ` → ${Math.round(after / 1000)}k` : ""})`);
+    } catch (e: any) {
+      if (!ctl.signal.aborted) this.log(`[${agentName}] couldn't compact its conversation while idle: ${String(e?.message ?? e).split("\n")[0]}`);
+    } finally {
+      this.tools.close(ctx.token);
+    }
   }
 
   /** Why a dream is due for an idle agent now (see reflectDue), or null. */
@@ -2344,7 +2439,7 @@ export class Runtime extends EventEmitter implements ToolHost {
     if (there?.isSymbolicLink() && !ownOld) throw new Error(`"${to}" was another agent's name before it was renamed (its old folder path still leads there), so it can't be used.`);
     if (there && !ownOld) throw new Error(`An agent called "${to}" already exists.`);
     const busy =
-      this.mainRunning.has(from) ? "it's in a turn" : this.reflecting.has(from) ? "it's dreaming" : [...this.helperRuns.keys()].some((k) => k.startsWith(`${from}/`)) ? "its helpers are running" : null;
+      this.mainRunning.has(from) ? "it's in a turn" : this.reflecting.has(from) ? "it's dreaming" : this.compacting.has(from) ? "it's compacting its conversation" : [...this.helperRuns.keys()].some((k) => k.startsWith(`${from}/`)) ? "its helpers are running" : null;
     if (busy) throw new Error(`${from} can't be renamed right now: ${busy}. Try again once it's resting (or stop it first).`);
     const woken: string[] = [];
     this.renaming.set(from, woken);

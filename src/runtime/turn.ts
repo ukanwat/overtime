@@ -16,7 +16,7 @@ import { clearLimit, confirmLimit, recordTurnUsage, rejectedLimits, warnedLimits
 import { classify, limitInWords } from "./errors.js";
 
 /** reflect: a dream, a short session Overtime runs at most once a day to keep an agent's memory/ current. */
-export type SessionKind = "main" | "chat" | "helper" | "reflect";
+export type SessionKind = "main" | "chat" | "helper" | "reflect" | "compact";
 
 /**
  * Claude keeps an agent's prompt cached for an hour on a subscription, so it stays warm between turns.
@@ -285,6 +285,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
 
     let fresh = true;
     if (o.resumeSessionId) fresh = !(await session.loadSession(o.resumeSessionId));
+    // Compacting is for a session that exists: one that can't be continued has nothing to compact.
+    if (fresh && o.kind === "compact") throw new Error("its session couldn't be continued, so there was nothing to compact");
     if (fresh) await session.newSession();
     // A fresh session gets the chosen model; a continued one too when the person changed it.
     if (fresh || o.switchModel) {
@@ -324,7 +326,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     const header = `Time now: ${now.toISOString()} (${now.toString()}).\nWhy you are awake: ${o.reason}${o.header ? `\n${o.header}` : ""}${ws}${prot}${sk}`;
     const body = typeof o.text === "function" ? o.text(fresh) : o.text;
     const preamble = o.preamble ?? sessionPreamble(agent);
-    const prompt = fresh ? `${preamble}\n\n---\n\n${header}\n\n${body}` : `${header}\n\n${body}`;
+    // A compaction is the backend's own command, sent as it is: nothing may come before it.
+    const prompt = o.kind === "compact" ? body : fresh ? `${preamble}\n\n---\n\n${header}\n\n${body}` : `${header}\n\n${body}`;
     await record("start", { kind: o.kind, backend: eff.backend, model: eff.model, sessionId: session.sessionId, fresh, reason: o.reason, sandboxed: session.sandboxed, instructionsVersion: INSTRUCTIONS_VERSION });
     // Every byte Overtime sends is kept, so you can always see exactly what an agent was told.
     await record("prompt", { text: prompt });

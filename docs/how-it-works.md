@@ -46,6 +46,15 @@ continues the same session from its summary. An explicit inherited
 Compaction itself still reads the old history, so the first compaction of an already huge session
 can be expensive; the window is a trigger, not a hard cap on each request's size.
 
+**An idle conversation is compacted before its cache runs out.** Claude and Antigravity keep a
+session's prompt cached for about an hour after its last request (measured from Overtime's own usage
+records). A turn after that sends the whole conversation again at full price. So when an agent with a
+long conversation (over 150,000 tokens) has been idle for 55 minutes, and nothing wakes it before the
+hour is up, Overtime sends the backend's own `/compact` to its session while reading it is still
+cheap. It happens once per idle spell, quietly (it isn't a turn of the agent's), and a message from
+you stops it at once. `OVERTIME_IDLE_COMPACT=0` turns it off. Agents that talk often keep their whole
+conversation.
+
 **It learns, and you can see what it learned.** Besides what the agent saves itself, Overtime runs a
 short *dream* for it at most once a day, after it has been idle an hour, and only if enough happened
 since the last one (about 20,000 characters of turns not dreamed on yet, or its backend compacted the

@@ -76,6 +76,10 @@ export interface AgentState {
   thinkingIssueFor?: string;
   createdAt: string;
   lastRunAt: string | null;
+  /** How much of its main session's context was in use when its last turn ended (tokens), as the backend reported. */
+  mainContextUsed?: number | null;
+  /** When its main session was last compacted while it was idle (see idleCompactDue in daemon/runtime.ts). */
+  idleCompactedAt?: string | null;
   lastError: string | null;
   /** When paused by a subscription usage limit: when it resumes. */
   pausedUntil?: string | null;
