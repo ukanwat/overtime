@@ -139,7 +139,7 @@ function fromWording(message: string): Trouble {
   const has = (...words: string[]) => words.some((w) => m.includes(w));
   if (has("credit balance is too low", "insufficient credit", "insufficient_quota", "insufficient quota", "insufficient funds", "payment required", "exceeded your current quota")) return "credit";
   if (has("usage limit", "quota exceeded", "resource_exhausted", "resource exhausted", "hit your limit")) return "limit";
-  if (has("overloaded", "rate limit", "rate_limit", "too many requests", "temporarily unavailable", "service unavailable", "bad gateway", "gateway timeout", "gateway time-out", "internal server error", "socket hang up", "fetch failed", "connection reset", "network error")) return "transient";
+  if (has("overloaded", "rate limit", "rate_limit", "too many requests", "temporarily unavailable", "service unavailable", "bad gateway", "gateway timeout", "gateway time-out", "internal server error", "socket hang up", "fetch failed", "connection reset", "network error", "can't reach the api server", "enotfound")) return "transient";
   return null;
 }
 

@@ -127,6 +127,11 @@ export function sessionPreamble(agent: Agent, kind: "main" | "chat" = "main"): s
 const KILL_GRACE_MS = 20_000;
 /** How long a backend may send nothing, with no tool running, before its turn is taken as over. */
 export const QUIET_MS = Number(process.env.OVERTIME_QUIET_MS) || 10 * 60_000;
+/**
+ * Claude ends its turns reliably, and can be silent for a long while when it's waiting out the API's own
+ * retries: it gets three times as long before its silence counts.
+ */
+const quietFor = (backend: string) => (backend === "claude" ? 3 * QUIET_MS : QUIET_MS);
 
 /**
  * Claude reports compacting a session's context as a tool call of its own, named "compact" (the ACP
@@ -190,7 +195,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   const tools = new Set<string>();
   let heard = Date.now();
   const quiet = setInterval(() => {
-    if (!stopped && promptSent && !tools.size && Date.now() - heard > QUIET_MS) stop(`${eff.backend} went quiet for ${Math.round(QUIET_MS / 60000)} minutes without ending its turn`, "ETIMEDOUT");
+    if (!stopped && promptSent && !tools.size && Date.now() - heard > quietFor(eff.backend)) stop(`${eff.backend} went quiet for ${Math.round(quietFor(eff.backend) / 60000)} minutes without ending its turn`, "ETIMEDOUT");
   }, Math.min(15_000, Math.max(500, QUIET_MS / 3)));
   const onAbort = () => stop("cancelled");
   o.signal?.addEventListener("abort", onAbort);

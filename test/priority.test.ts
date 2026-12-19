@@ -24,4 +24,8 @@ describe("agents' priority", () => {
   it("treats a backend too slow to start as passing trouble, not the agent failing", () => {
     expect(classify(Object.assign(new Error("Starting claude timed out after 180s"), { code: "ETIMEDOUT" }))).toBe("transient");
   });
+
+  it("treats an unreachable API server as passing trouble even when the error carries nothing but its words", () => {
+    expect(classify(new Error("claude: Internal error: API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"))).toBe("transient");
+  });
 });
