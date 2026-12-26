@@ -5,6 +5,8 @@ import { ControlServer } from "./control.js";
 import { takeLock } from "./lock.js";
 import { AGENT_MARKER } from "../runtime/leftovers.js";
 import { HANDOVER_EXIT, relaunchAfterExit, Updater } from "./update.js";
+import { DaemonClient } from "./client.js";
+import { keychainOpen, ownKeychain, replacesForKeychain } from "./keychain.js";
 
 /** overtimed: the always-on process. One per machine (per OVERTIME_HOME). */
 async function main() {
@@ -29,11 +31,15 @@ async function main() {
   // Single instance: see lock.ts for why two daemons starting at once can't both win. Nothing that
   // touches an agent happens before this process is certainly the one daemon (lock taken and control
   // socket bound), so one that loses exits without side effects.
-  const lock = await takeLock();
+  let lock = await takeLock();
+  // One started before the person logged in (at boot) can't reach their keychain, and its backends
+  // lose their sign-in once the copy they kept runs out. This one, started at their login, takes over.
+  if (!lock && (await replaceKeychainless(log))) lock = await takeLock();
   if (!lock) {
     log("another daemon is running; exiting");
     process.exit(0);
   }
+  void ownKeychain();
 
   const rt = new Runtime(log);
   let shuttingDown = false;
@@ -75,6 +81,35 @@ async function main() {
   control.open();
   log(`overtimed ready (pid ${process.pid}, home ${home()})`);
   updater.start();
+}
+
+/** Stop the running daemon if it can't reach the keychain and this one can; true once it has stopped. */
+async function replaceKeychainless(log: (line: string) => void): Promise<boolean> {
+  let pid: number | undefined;
+  try {
+    const c = await DaemonClient.connect();
+    try {
+      const p = await c.call<{ pid?: number; keychain?: boolean }>("ping", {}, 5_000);
+      if (!p.pid || !replacesForKeychain(await keychainOpen(), p.keychain)) return false;
+      pid = p.pid;
+      log(`the running daemon (pid ${pid}) can't reach the keychain, so its agents would lose their sign-in; taking over`);
+      await c.call("shutdown", {}, 5_000).catch(() => {});
+    } finally {
+      c.close(); // it waits for its connections to close before it stops
+    }
+  } catch {
+    return false;
+  }
+  const until = Date.now() + 90_000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      process.kill(pid, 0);
+    } catch (e: any) {
+      if (e?.code !== "EPERM") return true;
+    }
+  }
+  return false;
 }
 
 main().catch((e) => {

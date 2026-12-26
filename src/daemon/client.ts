@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { paths, home } from "../paths.js";
 import { listAgents } from "../agent/agent.js";
 import { AGENT_MARKER } from "../runtime/leftovers.js";
+import { keychainOpen, replacesForKeychain } from "./keychain.js";
 
 /** The daemon went away (or isn't running): the connection is lost, not a request failed. */
 export class DaemonGoneError extends Error {
@@ -124,11 +125,14 @@ export class DaemonClient {
 
 /**
  * Whether to keep the running daemon. Only an older one is replaced (never a newer one), so two
- * different installs talking to the same home can't keep replacing each other's daemon.
+ * different installs talking to the same home can't keep replacing each other's daemon. One that
+ * can't reach the keychain while this session can (it was started before the person logged in) is
+ * replaced too: one started from here has their sign-ins.
  */
 async function sameBuild(c: DaemonClient): Promise<{ keep: boolean; pid?: number }> {
   try {
-    const p = await c.call<{ build?: string; pid?: number }>("ping", {}, 5_000);
+    const p = await c.call<{ build?: string; pid?: number; keychain?: boolean }>("ping", {}, 5_000);
+    if (!process.env[AGENT_MARKER] && replacesForKeychain(await keychainOpen(), p.keychain)) return { keep: false, pid: p.pid };
     return { keep: !p.build || p.build === buildId() ? !!p.build : compareBuilds(p.build, buildId()) >= 0, pid: p.pid };
   } catch {
     return { keep: true }; // busy or slow: keep it rather than restart on a guess

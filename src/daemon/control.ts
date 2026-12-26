@@ -9,6 +9,7 @@ import { listAgents, loadAgent, effectiveSettings, basicSettings, allMcpServers 
 import { readLimits, usageToday } from "../runtime/usage.js";
 import { loadSettings, saveSettings } from "../settings.js";
 import { reflectEnabled, type Runtime, type ChangeEvent, type SettingsPatch } from "./runtime.js";
+import { ownKeychain } from "./keychain.js";
 
 /** Summary of one agent for the agent list. */
 export interface AgentSummary {
@@ -163,7 +164,7 @@ export class ControlServer {
   }
 
   private methods: Record<string, Handler> = {
-    ping: async () => ({ ok: true, pid: process.pid, build: buildId() }),
+    ping: async () => ({ ok: true, pid: process.pid, build: buildId(), keychain: await ownKeychain() }),
     agents: async () => Promise.all((await listAgents()).map((a) => this.summary(a.name))),
     agent: async ({ name }) => {
       const a = await loadAgent(name);

@@ -274,7 +274,9 @@ they print wake it.
 Agents live in a background process, not the app. Close the app whenever you like. If you said yes to
 starting it at login (or ran `overtime daemon install`), they carry on after a restart from where they
 were. Whatever was running when the background process stopped (an update, a crash), a turn or a
-helper, carries on by itself in the same session when it starts again.
+helper, carries on by itself in the same session when it starts again. On a Mac, one started before you
+logged in (at boot) can't reach your keychain, where the coding CLIs keep their sign-ins; the one your
+login starts, or opening the app, replaces it, so agents don't end up "not signed in" later.
 
 **How do I update?**
 Overtime updates itself: once a day, and whenever its background process starts, it checks npm for a
